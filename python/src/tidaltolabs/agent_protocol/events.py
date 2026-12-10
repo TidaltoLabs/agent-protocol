@@ -1,0 +1,288 @@
+"""SSE v1 事件帧模型、白名单校验及序列化/反序列化工具。"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic.alias_generators import to_camel
+
+from tidaltolabs.agent_protocol.errors import ProtocolValidationError
+from tidaltolabs.agent_protocol.tasks import ArtifactRef, HitlKind, HitlOption, TaskStatus
+
+SseEventType = Literal[
+    "run_started",
+    "thinking_delta",
+    "content_delta",
+    "step_start",
+    "step_end",
+    "subagent_step",
+    "chart",
+    "evidence_table",
+    "hitl_request",
+    "async_task_created",
+    "async_task_updated",
+    "done",
+    "error",
+]
+
+ALLOWED_EVENTS: frozenset[str] = frozenset({
+    "run_started",
+    "thinking_delta",
+    "content_delta",
+    "step_start",
+    "step_end",
+    "subagent_step",
+    "chart",
+    "evidence_table",
+    "hitl_request",
+    "async_task_created",
+    "async_task_updated",
+    "done",
+    "error",
+})
+
+
+class _SsePayloadBase(BaseModel):
+    """SSE 事件负载基类，强制包含单调正整数 seq，并允许向后兼容扩展字段。"""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        extra="allow",
+    )
+
+    seq: int = Field(ge=1)
+
+
+class RunStartedPayload(_SsePayloadBase):
+    """运行开始事件负载。"""
+
+    run_id: str
+    conversation_uid: str
+    mode: str
+    resumed_from_seq: int | None = None
+
+
+class ThinkingDeltaPayload(_SsePayloadBase):
+    """深度思考增量流负载。"""
+
+    delta: str
+    step_id: str | None = None
+
+
+class ContentDeltaPayload(_SsePayloadBase):
+    """回答正文增量流负载。"""
+
+    delta: str
+
+
+class StepStartPayload(_SsePayloadBase):
+    """工具调用或前置阶段开始负载。"""
+
+    step_id: str
+    tool_name: str
+    title: str
+    stage: str | None = None
+
+
+class StepEndPayload(_SsePayloadBase):
+    """工具调用或前置阶段结束负载。"""
+
+    step_id: str
+    status: Literal["ok", "error", "cached", "blocked"]
+    latency_ms: int = Field(ge=0)
+    summary: str | None = None
+    error_code: str | None = None
+
+
+class SubagentStepPayload(_SsePayloadBase):
+    """深度=1 子代理嵌套步骤透传负载。"""
+
+    parent_step_id: str
+    subagent_id: str
+    subagent_title: str
+    step_id: str
+    status: Literal["running", "ok", "error", "cached", "blocked"]
+    title: str
+    summary: str | None = None
+
+
+class ChartArtifactPayload(_SsePayloadBase):
+    """可视化图表或结构图证据负载。"""
+
+    chart_id: str
+    chart_type: str
+    title: str
+    option: dict[str, Any] = Field(default_factory=dict)
+    diagram_code: str | None = None
+
+
+class EvidenceTablePayload(_SsePayloadBase):
+    """结构化明细表格证据负载。"""
+
+    table_id: str
+    title: str
+    columns: list[str]
+    rows: list[list[Any]]
+    total_rows: int = Field(ge=0)
+    truncated: bool = False
+    export_ticket: str | None = None
+
+
+class HitlRequestEventPayload(_SsePayloadBase):
+    """人机协同暂停卡事件负载。"""
+
+    request_id: str
+    kind: HitlKind
+    prompt: str
+    options: list[HitlOption] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AsyncTaskCreatedPayload(_SsePayloadBase):
+    """异步后台任务创建事件负载。"""
+
+    task_uid: str
+    task_type: str
+    title: str
+    status: TaskStatus
+    summary_payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class AsyncTaskUpdatedPayload(_SsePayloadBase):
+    """异步后台任务进度或终态更新负载。"""
+
+    task_uid: str
+    status: TaskStatus
+    stage: str | None = None
+    progress_pct: int | None = Field(default=None, ge=0, le=100)
+    artifact: ArtifactRef | None = None
+    error_message: str | None = None
+
+
+class DonePayload(_SsePayloadBase):
+    """回合结束终态负载。"""
+
+    finish_reason: Literal["stop", "max_steps", "cancelled", "hitl_paused", "refused"]
+    usage: dict[str, Any] = Field(default_factory=dict)
+    telemetry: dict[str, Any] | None = None
+
+
+class ErrorPayload(_SsePayloadBase):
+    """回合异常终态负载。"""
+
+    error_code: str
+    message: str
+    retryable: bool = False
+
+
+SseEventPayload = (
+    RunStartedPayload
+    | ThinkingDeltaPayload
+    | ContentDeltaPayload
+    | StepStartPayload
+    | StepEndPayload
+    | SubagentStepPayload
+    | ChartArtifactPayload
+    | EvidenceTablePayload
+    | HitlRequestEventPayload
+    | AsyncTaskCreatedPayload
+    | AsyncTaskUpdatedPayload
+    | DonePayload
+    | ErrorPayload
+)
+
+_PAYLOAD_MODELS: dict[str, type[_SsePayloadBase]] = {
+    "run_started": RunStartedPayload,
+    "thinking_delta": ThinkingDeltaPayload,
+    "content_delta": ContentDeltaPayload,
+    "step_start": StepStartPayload,
+    "step_end": StepEndPayload,
+    "subagent_step": SubagentStepPayload,
+    "chart": ChartArtifactPayload,
+    "evidence_table": EvidenceTablePayload,
+    "hitl_request": HitlRequestEventPayload,
+    "async_task_created": AsyncTaskCreatedPayload,
+    "async_task_updated": AsyncTaskUpdatedPayload,
+    "done": DonePayload,
+    "error": ErrorPayload,
+}
+
+
+class SseEventFrame(BaseModel):
+    """解析并校验完成的强类型 SSE v1 事件帧。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event: SseEventType
+    seq: int
+    payload: SseEventPayload
+
+
+def parse_sse_frame(raw: str) -> SseEventFrame:
+    """将标准 SSE v1 文本帧解析为强类型 SseEventFrame，不合法时抛出 ProtocolValidationError。"""
+    if not raw or not isinstance(raw, str):
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "SSE 帧内容为空")
+
+    event_name = ""
+    data_lines: list[str] = []
+    for line in raw.replace("\r\n", "\n").split("\n"):
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:"):
+            data_lines.append(line[5:].lstrip())
+
+    if event_name not in ALLOWED_EVENTS:
+        raise ProtocolValidationError("UNKNOWN_EVENT_TYPE", f"未登记的 SSE 事件类型: {event_name!r}")
+
+    if not data_lines:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "SSE 帧缺少 data 负载")
+
+    raw_json = "\n".join(data_lines).strip()
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE data 非合法 JSON: {exc}") from exc
+
+    if not isinstance(parsed, dict):
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "SSE data 负载必须为 JSON 对象")
+
+    seq_val = parsed.get("seq")
+    if isinstance(seq_val, bool) or not isinstance(seq_val, int) or seq_val < 1:
+        raise ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段")
+
+    model_cls = _PAYLOAD_MODELS[event_name]
+    try:
+        payload_obj = model_cls.model_validate(parsed)
+    except ValidationError as exc:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE 事件负载校验失败: {exc}") from exc
+
+    return SseEventFrame(
+        event=event_name,  # type: ignore[arg-type]
+        seq=seq_val,
+        payload=payload_obj,  # type: ignore[arg-type]
+    )
+
+
+def format_sse_frame(event_name: str, payload: dict[str, Any] | BaseModel) -> str:
+    """将事件名与载荷序列化为标准 SSE v1 文本帧（自动附带 id: <seq>）。"""
+    if event_name not in ALLOWED_EVENTS:
+        raise ProtocolValidationError("UNKNOWN_EVENT_TYPE", f"未登记的 SSE 事件类型: {event_name!r}")
+
+    if isinstance(payload, BaseModel):
+        raw_dict = payload.model_dump(by_alias=True, exclude_none=True)
+    elif isinstance(payload, dict):
+        raw_dict = dict(payload)
+    else:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "payload 必须为 dict 或 BaseModel")
+
+    seq_val = raw_dict.get("seq")
+    if isinstance(seq_val, bool) or not isinstance(seq_val, int) or seq_val < 1:
+        raise ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段")
+
+    # 通过强类型模型二次校验，保证序列化输出满足契约
+    validated = _PAYLOAD_MODELS[event_name].model_validate(raw_dict)
+    dumped = validated.model_dump(by_alias=True, exclude_none=True)
+    return f"id: {seq_val}\nevent: {event_name}\ndata: {json.dumps(dumped, ensure_ascii=False, default=str)}\n\n"

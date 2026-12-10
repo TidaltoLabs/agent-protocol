@@ -1,0 +1,12 @@
+tidaltolabs-agent-protocol / @tidaltolabs/agent-protocol
+Copyright 2026 TidaltoLabs
+
+This product includes software developed by TidaltoLabs and contributors.
+
+The original project code and documentation are licensed under the Apache
+License, Version 2.0 (see LICENSE).
+
+## 第三方依赖
+
+- Python 包（`tidaltolabs-agent-protocol`）：仅依赖 `pydantic`（MIT License）。
+- TypeScript 包（`@tidaltolabs/agent-protocol`）：运行时零第三方依赖。
