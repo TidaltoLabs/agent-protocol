@@ -45,7 +45,7 @@
   "scripts": {
     "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
     "build": "tsc -p tsconfig.json",
-    "prepare": "tsc -p tsconfig.json",
+    "prepare": "node -e \"if(require('node:fs').existsSync('tsconfig.json'))require('node:child_process').execSync('tsc -p tsconfig.json',{stdio:'inherit'})\"",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc -p tsconfig.json --noEmit --pretty false",
