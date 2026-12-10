@@ -50,7 +50,10 @@ from tidaltolabs.agent_protocol.tasks import (
     TurnUsage,
 )
 
+__version__ = "0.1.0"
+
 __all__ = [
+    "__version__",
     "ALLOWED_EVENTS",
     "ArtifactRef",
     "ArtifactRefBlock",

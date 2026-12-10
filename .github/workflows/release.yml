@@ -1,0 +1,166 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      publish_target:
+        description: 'Manual publish target'
+        required: true
+        default: 'testpypi'
+        type: choice
+        options:
+          - testpypi
+          - all
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    name: Verify & Build (Python + npm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+          cache-dependency-path: ts/pnpm-lock.yaml
+      - name: Check release version and extract notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python .github/scripts/release_check.py "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-notes.md"
+      - name: Verify and build Python package
+        working-directory: python
+        run: |
+          uv run --extra dev ruff check .
+          uv run --extra dev mypy src tests
+          uv run --extra dev pytest --cov=tidaltolabs.agent_protocol --cov-fail-under=85 -q
+          uv build
+          uv run --with twine twine check dist/*
+          WHEEL_PATH=$(ls dist/*.whl | head -n 1)
+          uv run --isolated --no-project --with "$WHEEL_PATH" python -c "import tidaltolabs.agent_protocol as pkg; print(pkg.__version__)"
+      - name: Verify and pack TypeScript package
+        working-directory: ts
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run verify
+          mkdir -p "$RUNNER_TEMP/npm-dist"
+          pnpm pack --pack-destination "$RUNNER_TEMP/npm-dist"
+          shasum -a 512 "$RUNNER_TEMP/npm-dist"/*.tgz > "$RUNNER_TEMP/npm-dist/SHA512SUMS.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: py-dist
+          path: python/dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-dist
+          path: ${{ runner.temp }}/npm-dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+
+  publish-pypi:
+    name: Publish to PyPI (OIDC)
+    needs: verify-and-build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_target == 'all')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/tidaltolabs-agent-protocol
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: py-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-testpypi:
+    name: Publish to TestPyPI (OIDC)
+    needs: verify-and-build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/tidaltolabs-agent-protocol
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: py-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-npm:
+    name: Publish to npm
+    needs: verify-and-build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_target == 'all')
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@tidaltolabs/agent-protocol
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm install -g npm@latest
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist/
+      - name: Publish tarball to npm
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            npm config set "//registry.npmjs.org/:_authToken" "$NPM_TOKEN"
+          fi
+          TGZ=$(ls npm-dist/*.tgz | head -n 1)
+          npm publish "$TGZ" --access public --provenance
+
+  github-release:
+    name: Create GitHub Release
+    needs: [verify-and-build, publish-pypi, publish-npm]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: py-dist
+          path: release/
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: release/
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: ${{ runner.temp }}/release-notes.md
+          files: release/*

@@ -1,12 +1,39 @@
 # TidaltoLabs Agent Protocol (`agent-protocol`)
 
-跨语言同源的 Agent 通信与运行时数据契约仓库，同时提供 Python（`tidaltolabs-agent-protocol`）与 TypeScript（`@tidaltolabs/agent-protocol`）实现。
+跨语言同源的 Agent 通信与运行时数据契约仓库，同时维护 Python（`tidaltolabs-agent-protocol`）与 TypeScript（`@tidaltolabs/agent-protocol`）双端强类型模型及跨语言黄金夹具，是 `TidaltoLabs/agent-kit` 生态的 L0 协议基座。
 
-## 包含内容
+## 双包清单
 
-- **Canonical 消息模型**：`TextBlock` / `ThinkingBlock` / `ToolCallBlock` / `ToolResultBlock` / `ImageBlock` / `ArtifactRefBlock` 与 `CanonicalMessage`，支撑跨供应商无损上下文切换。
-- **SSE v1 事件帧规范**：13 种标准流式事件（`run_started`、`thinking_delta`、`content_delta`、`step_start`、`step_end`、`subagent_step`、`chart`、`evidence_table`、`hitl_request`、`async_task_created`、`async_task_updated`、`done`、`error`）及 `parse_sse_frame` / `parseSseFrame` 严格校验。
-- **通用任务与遥测模型**：`TurnUsage`、`ArtifactRef`、`AsyncTaskRecord`、`HitlRequestPayload`、`DecisionTelemetry` 与 `[[chart:id]]` 占位符工具。
+| 包名 | 运行时 | 目录 | 用途 |
+| --- | --- | --- | --- |
+| `tidaltolabs-agent-protocol` | Python `>=3.10` (Pydantic v2) | `python/` | 后端 SSE v1 事件序列化/校验、Canonical 消息块、任务与 HITL/遥测模型 |
+| `@tidaltolabs/agent-protocol` | TypeScript / Node `>=22` | `ts/` | 前端零依赖 SSE v1 事件解析、占位符工具与同源类型声明 |
+
+## 协议核心规范
+
+### 1. SSE v1 13 类流式事件帧（全部强制携带正整数 `seq`）
+
+| 事件名 | 关键负载字段 | 触发时机与语义 |
+| --- | --- | --- |
+| `run_started` | `runId`, `conversationUid`, `mode`, `resumedFromSeq?` | 回合启动与断线重连首帧 |
+| `thinking_delta` | `delta`, `stepId?` | 模型深度思考过程增量流 |
+| `content_delta` | `delta` | 最终面向用户的 Markdown 正文增量 |
+| `step_start` | `stepId`, `toolName`, `title`, `stage?` | 工具调用或前置阶段开始 |
+| `step_end` | `stepId`, `status` (`ok`/`error`/`cached`/`blocked`), `latencyMs`, `summary?`, `errorCode?` | 工具执行结束或缓存短路/策略拦截收口 |
+| `subagent_step` | `parentStepId`, `subagentId`, `subagentTitle`, `stepId`, `status`, `title`, `summary?` | 深度=1 子代理嵌套步骤实时透传 |
+| `chart` | `chartId`, `chartType`, `title`, `option`, `diagramCode?` | 内联 ECharts/结构图证据产物 |
+| `evidence_table` | `tableId`, `title`, `columns`, `rows`, `totalRows`, `truncated?`, `exportTicket?` | 结构化明细表格证据 |
+| `hitl_request` | `requestId`, `kind` (`clarification`/`approval`/`form`), `prompt`, `options` | 人工澄清或高风险写操作审批暂停卡 |
+| `async_task_created` | `taskUid`, `taskType`, `title`, `status`, `summaryPayload?` | 异步后台长任务创建事件 |
+| `async_task_updated` | `taskUid`, `status`, `stage?`, `progressPct?`, `artifact?`, `errorMessage?` | 异步任务阶段推进及产物交付终态 |
+| `done` | `finishReason` (`stop`/`max_steps`/`cancelled`/`hitl_paused`/`refused`), `usage`, `telemetry?` | 回合正常/暂停/中止终态帧 |
+| `error` | `errorCode`, `message`, `retryable` | 回合异常终态帧 |
+
+### 2. Canonical 6 类消息块
+`CanonicalMessage` 统一承载 `text`、`thinking`、`tool_call`、`tool_result`、`image`、`artifact_ref`，支撑 OpenAI / Anthropic / Gemini 跨供应商无损上下文切换及异步交付卡片持久化。
+
+### 3. 图表内联占位符契约
+正文中使用 `[[chart:<chartId>]]` 引用由 `chart` 事件推送的图表；回合收口时通过 `strip_dangling_chart_placeholders` / `stripDanglingChartPlaceholders` 自动剔除未推送有效产物的悬空占位符。
 
 ## 本地验证
 
@@ -15,10 +42,14 @@
 cd python
 uv run --extra dev ruff check .
 uv run --extra dev mypy src tests
-uv run --extra dev pytest --cov -q
+uv run --extra dev pytest --cov=tidaltolabs.agent_protocol --cov-fail-under=85 -q
 
 # TypeScript 端
 cd ../ts
-pnpm install
+pnpm install --frozen-lockfile
 pnpm run verify
 ```
+
+## 开源协议
+
+[Apache-2.0](LICENSE)
