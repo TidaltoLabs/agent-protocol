@@ -139,7 +139,7 @@ jobs:
         run: |
           npm --version
           TGZ=$(ls npm-dist/*.tgz | head -n 1)
-          npm publish "$TGZ" --access public --provenance
+          npm publish "$PWD/$TGZ" --access public --provenance
 
   github-release:
     name: Create GitHub Release
