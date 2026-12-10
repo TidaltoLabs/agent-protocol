@@ -129,20 +129,15 @@ jobs:
     steps:
       - uses: actions/setup-node@v4
         with:
-          node-version-file: '.nvmrc'
-          registry-url: 'https://registry.npmjs.org'
+          node-version: '22'
       - run: npm install -g npm@latest
       - uses: actions/download-artifact@v4
         with:
           name: npm-dist
           path: npm-dist/
-      - name: Publish tarball to npm
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish tarball to npm (OIDC Trusted Publishing)
         run: |
-          if [ -n "$NPM_TOKEN" ]; then
-            npm config set "//registry.npmjs.org/:_authToken" "$NPM_TOKEN"
-          fi
+          npm --version
           TGZ=$(ls npm-dist/*.tgz | head -n 1)
           npm publish "$TGZ" --access public --provenance
 
