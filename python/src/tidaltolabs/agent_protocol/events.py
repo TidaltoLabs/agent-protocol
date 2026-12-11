@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic.alias_generators import to_camel
 
 from tidaltolabs.agent_protocol.errors import ProtocolValidationError
-from tidaltolabs.agent_protocol.tasks import ArtifactRef, HitlKind, HitlOption, TaskStatus
+from tidaltolabs.agent_protocol.tasks import (
+    ArtifactRef,
+    HitlKind,
+    HitlOption,
+    TaskStatus,
+    promote_hitl_fields,
+)
 
 SseEventType = Literal[
     "run_started",
@@ -170,7 +177,7 @@ class ChartArtifactPayload(_SsePayloadBase):
 
 
 class EvidenceTablePayload(_SsePayloadBase):
-    """结构化明细表格证据负载。"""
+    """结构化明细表格证据负载（单帧单表，支持 scopeCode/scopeName 通用域标识与旧别名兼容）。"""
 
     table_id: str
     title: str
@@ -179,10 +186,41 @@ class EvidenceTablePayload(_SsePayloadBase):
     total_rows: int = Field(ge=0)
     truncated: bool = False
     export_ticket: str | None = None
-    space_code: str | None = None
-    space_name: str | None = None
+    scope_code: str | None = None
+    scope_name: str | None = None
     masked_columns: list[str] = Field(default_factory=list)
-    tables: list[dict[str, Any]] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_scope_aliases(cls, value: Any) -> Any:
+        if not isinstance(value, Mapping):
+            return value
+        out = dict(value)
+        if not (out.get("scope_code") or out.get("scopeCode")):
+            alias_code = out.pop("spaceCode", None) or out.pop("space_code", None)
+            if alias_code is not None:
+                out["scope_code"] = alias_code
+        else:
+            out.pop("spaceCode", None)
+            out.pop("space_code", None)
+        if not (out.get("scope_name") or out.get("scopeName")):
+            alias_name = out.pop("spaceName", None) or out.pop("space_name", None)
+            if alias_name is not None:
+                out["scope_name"] = alias_name
+        else:
+            out.pop("spaceName", None)
+            out.pop("space_name", None)
+        return out
+
+    @property
+    def space_code(self) -> str | None:
+        """向后兼容只读属性，等价于 scope_code。"""
+        return self.scope_code
+
+    @property
+    def space_name(self) -> str | None:
+        """向后兼容只读属性，等价于 scope_name。"""
+        return self.scope_name
 
 
 class EvidenceMetaPayload(_SsePayloadBase):
@@ -199,8 +237,14 @@ class HitlRequestEventPayload(_SsePayloadBase):
     request_id: str
     kind: HitlKind
     prompt: str
+    entity_type: str | None = None
     options: list[HitlOption] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _promote_legacy_candidates(cls, value: Any) -> Any:
+        return promote_hitl_fields(value)
 
 
 class AsyncTaskCreatedPayload(_SsePayloadBase):
@@ -234,7 +278,9 @@ class DonePayload(_SsePayloadBase):
         "hitl_paused",
         "refused",
         "disambiguation_required",
+        "circuit_breaker",
     ]
+    reason_detail: str | None = None
     usage: dict[str, Any] = Field(default_factory=dict)
     telemetry: dict[str, Any] | None = None
     total_ms: int | None = None
@@ -299,6 +345,39 @@ class SseEventFrame(BaseModel):
     event: SseEventType
     seq: int
     payload: SseEventPayload
+
+    def to_sse(self) -> str:
+        """零中间字符串往返直接输出标准 SSE v1 文本帧（附带 `id:`）。"""
+        dumped = self.payload.model_dump(by_alias=True, exclude_none=True)
+        dumped["seq"] = self.seq
+        return f"id: {self.seq}\nevent: {self.event}\ndata: {json.dumps(dumped, ensure_ascii=False, default=str)}\n\n"
+
+
+def build_sse_frame(seq: int, event_name: str, payload: Mapping[str, Any] | BaseModel) -> SseEventFrame:
+    """零 JSON 往返直接从字典或模型构建强类型 SSE v1 事件帧。"""
+    if event_name not in ALLOWED_EVENTS:
+        raise ProtocolValidationError("UNKNOWN_EVENT_TYPE", f"未登记的 SSE 事件类型: {event_name!r}")
+    if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
+        raise ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段")
+
+    if isinstance(payload, BaseModel):
+        raw_dict = payload.model_dump(by_alias=True, exclude_none=True)
+    elif isinstance(payload, Mapping):
+        raw_dict = dict(payload)
+    else:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "payload 必须为 Mapping 或 BaseModel")
+    raw_dict["seq"] = seq
+
+    try:
+        validated = _PAYLOAD_MODELS[event_name].model_validate(raw_dict)
+    except ValidationError as exc:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE 事件负载校验失败: {exc}") from exc
+
+    return SseEventFrame(
+        event=event_name,  # type: ignore[arg-type]
+        seq=seq,
+        payload=validated,  # type: ignore[arg-type]
+    )
 
 
 def parse_sse_frame(raw: str) -> SseEventFrame:

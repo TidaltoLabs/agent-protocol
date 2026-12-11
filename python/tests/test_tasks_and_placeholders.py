@@ -10,6 +10,8 @@ from tidaltolabs.agent_protocol import (
     HitlRequestPayload,
     TurnUsage,
     extract_chart_placeholders,
+    merge_task_record,
+    normalize_task_status,
     strip_dangling_chart_placeholders,
 )
 
@@ -58,3 +60,42 @@ def test_chart_placeholder_extract_and_strip() -> None:
     assert "[[chart:ch_1]]" in cleaned
     assert "[[chart:ch_missing]]" not in cleaned
     assert "\n\n\n" not in cleaned
+
+
+def test_v030_hitl_promotion_and_merge_task_record() -> None:
+    """验证 0.3.0 HITL candidates 自动升格、pending->queued 归一化与任务增量合并防回退。"""
+    hitl = HitlRequestPayload.model_validate(
+        {
+            "requestId": "req_d1",
+            "kind": "disambiguation",
+            "prompt": "请选择目标指标或主体",
+            "metadata": {
+                "entityType": "org",
+                "candidates": [
+                    {"code": "org_1", "name": "第一采油厂", "description": "主厂区"},
+                    {"id": "org_2", "label": "第二采油厂"},
+                ],
+            },
+        }
+    )
+    assert hitl.entity_type == "org"
+    assert [opt.id for opt in hitl.options] == ["org_1", "org_2"]
+    assert hitl.options[0].label == "第一采油厂"
+
+    assert normalize_task_status("pending") == "queued"
+
+    created = merge_task_record(
+        None,
+        {"taskUid": "tsk_9", "taskType": "excel_export", "title": "全量导出", "status": "pending"},
+    )
+    assert created.status == "queued"
+
+    succeeded = merge_task_record(created, {"taskUid": "tsk_9", "status": "succeeded", "stage": "完成"})
+    assert succeeded.status == "succeeded"
+    assert succeeded.progress_pct == 100
+    assert succeeded.title == "全量导出"
+
+    # 终态后迟到的 running 事件不得回退终态
+    late = merge_task_record(succeeded, {"taskUid": "tsk_9", "status": "running", "progressPct": 40})
+    assert late.status == "succeeded"
+    assert late.progress_pct == 100

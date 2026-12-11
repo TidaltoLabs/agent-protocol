@@ -10,7 +10,10 @@ import pytest
 from tidaltolabs.agent_protocol import (
     ALLOWED_EVENTS,
     ContentDeltaPayload,
+    DonePayload,
+    EvidenceTablePayload,
     ProtocolValidationError,
+    build_sse_frame,
     format_sse_frame,
     parse_sse_frame,
 )
@@ -137,3 +140,41 @@ def test_golden_fixture_file_if_present() -> None:
             with pytest.raises(ProtocolValidationError) as exc:
                 parse_sse_frame(case["frame"])
             assert exc.value.error_code == case["expectedError"]
+
+
+def test_build_sse_frame_to_sse_and_v030_fields() -> None:
+    """验证 build_sse_frame / to_sse 零往返构建及 0.3.0 scopeCode/circuit_breaker 契约。"""
+    tbl = build_sse_frame(
+        5,
+        "evidence_table",
+        {
+            "tableId": "t_1",
+            "title": "空间明细",
+            "columns": ["指标"],
+            "rows": [[1]],
+            "totalRows": 1,
+            "spaceCode": "org.health",
+            "spaceName": "健康域",
+        },
+    )
+    assert isinstance(tbl.payload, EvidenceTablePayload)
+    assert tbl.payload.scope_code == "org.health"
+    assert tbl.payload.space_code == "org.health"
+    assert tbl.payload.scope_name == "健康域"
+    assert tbl.payload.space_name == "健康域"
+    sse_str = tbl.to_sse()
+    assert sse_str.startswith("id: 5\nevent: evidence_table\n")
+    assert '"scopeCode": "org.health"' in sse_str
+
+    done_frame = build_sse_frame(
+        6,
+        "done",
+        {"finishReason": "circuit_breaker", "reasonDetail": "连续三次查询失败触发熔断", "usage": {}},
+    )
+    assert isinstance(done_frame.payload, DonePayload)
+    assert done_frame.payload.reason_detail == "连续三次查询失败触发熔断"
+
+    with pytest.raises(ProtocolValidationError):
+        build_sse_frame(0, "content_delta", {"delta": "x"})
+    with pytest.raises(ProtocolValidationError):
+        build_sse_frame(1, "bad_event", {"delta": "x"})

@@ -11,22 +11,26 @@
 
 ## 协议核心规范
 
-### 1. SSE v1 13 类流式事件帧（全部强制携带正整数 `seq`）
+### 1. SSE v1 17 类流式事件帧（全部强制携带正整数 `seq`）
 
 | 事件名 | 关键负载字段 | 触发时机与语义 |
 | --- | --- | --- |
 | `run_started` | `runId`, `conversationUid`, `mode`, `resumedFromSeq?` | 回合启动与断线重连首帧 |
-| `thinking_delta` | `delta`, `stepId?` | 模型深度思考过程增量流 |
+| `thinking_delta` | `delta`, `stepId?`, `elapsedMs?`, `done?` | 模型深度思考过程增量流 |
 | `content_delta` | `delta` | 最终面向用户的 Markdown 正文增量 |
-| `step_start` | `stepId`, `toolName`, `title`, `stage?` | 工具调用或前置阶段开始 |
-| `step_end` | `stepId`, `status` (`ok`/`error`/`cached`/`blocked`), `latencyMs`, `summary?`, `errorCode?` | 工具执行结束或缓存短路/策略拦截收口 |
+| `content_reset` | `reason?` | 独白回滚或出口改写时重置流式正文缓冲 |
+| `context_compacted` | `beforeTokens`, `afterTokens`, `keptMessages?` | 长对话上下文微压缩结果通知 |
+| `step_start` | `stepId`, `toolName`, `title`, `stage?`, `stepIndex?`, `phase?`, `category?`, `argsSummary?` | 工具调用或前置阶段开始 |
+| `step_retry` | `stepId`, `attempt`, `maxAttempts`, `reasonCode`, `reasonText?`, `fixHint?` | 工具/SQL 护栏自愈重试通知 |
+| `step_end` | `stepId`, `status` (`ok`/`error`/`cached`/`blocked`/`warn`), `latencyMs`, `summary?`, `errorCode?`, `masked?` | 工具执行结束或缓存短路/策略拦截收口 |
 | `subagent_step` | `parentStepId`, `subagentId`, `subagentTitle`, `stepId`, `status`, `title`, `summary?` | 深度=1 子代理嵌套步骤实时透传 |
 | `chart` | `chartId`, `chartType`, `title`, `option`, `diagramCode?` | 内联 ECharts/结构图证据产物 |
-| `evidence_table` | `tableId`, `title`, `columns`, `rows`, `totalRows`, `truncated?`, `exportTicket?` | 结构化明细表格证据 |
-| `hitl_request` | `requestId`, `kind` (`clarification`/`approval`/`form`), `prompt`, `options` | 人工澄清或高风险写操作审批暂停卡 |
-| `async_task_created` | `taskUid`, `taskType`, `title`, `status`, `summaryPayload?` | 异步后台长任务创建事件 |
+| `evidence_table` | `tableId`, `title`, `columns`, `rows`, `totalRows`, `scopeCode?`, `scopeName?`, `truncated?`, `exportTicket?` | 结构化明细表格证据 |
+| `evidence_meta` | `citations`, `sqlTrace?`, `metadata?` | 引用来源与 SQL 溯源元数据 |
+| `hitl_request` | `requestId`, `kind` (`clarification`/`disambiguation`/`approval`/`form`), `prompt`, `entityType?`, `options` | 人工澄清、实体消歧、高风险审批或表单暂停卡 |
+| `async_task_created` | `taskUid`, `taskType`, `title`, `status`, `summaryPayload?` | 异步后台长任务创建事件（兼容 `pending -> queued`） |
 | `async_task_updated` | `taskUid`, `status`, `stage?`, `progressPct?`, `artifact?`, `errorMessage?` | 异步任务阶段推进及产物交付终态 |
-| `done` | `finishReason` (`stop`/`max_steps`/`cancelled`/`hitl_paused`/`refused`), `usage`, `telemetry?` | 回合正常/暂停/中止终态帧 |
+| `done` | `finishReason` (`stop`/`max_steps`/`cancelled`/`hitl_paused`/`refused`/`disambiguation_required`/`circuit_breaker`), `reasonDetail?`, `usage`, `telemetry?` | 回合正常/暂停/熔断/中止终态帧 |
 | `error` | `errorCode`, `message`, `retryable` | 回合异常终态帧 |
 
 ### 2. Canonical 6 类消息块

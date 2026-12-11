@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tidaltolabs-agent-protocol"
-version = "0.2.0"
+version = "0.3.0"
 description = "Cross-language canonical messages, SSE v1 event frames, task ledger, HITL, and telemetry models for TidaltoLabs Agent Kit."
 readme = "README.md"
 license = "Apache-2.0"

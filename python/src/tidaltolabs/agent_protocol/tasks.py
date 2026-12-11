@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
 from tidaltolabs.agent_protocol.messages import ProtocolModel
 
-TaskStatus = Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
-HitlKind = Literal["clarification", "approval", "form"]
+
+def normalize_task_status(value: Any) -> str:
+    """将历史别名 `pending` 归一化为标准初始状态 `queued`。"""
+    raw = str(value).strip().lower()
+    return "queued" if raw == "pending" else raw
+
+
+TaskStatus = Annotated[
+    Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"],
+    BeforeValidator(normalize_task_status),
+]
+HitlKind = Literal["clarification", "disambiguation", "approval", "form"]
 GuardSource = Literal["rule", "decision_model", "llm_fallback", "fail_open"]
+_TERMINAL_TASK_STATUSES: frozenset[str] = frozenset({"succeeded", "failed", "cancelled"})
 
 
 class TurnUsage(ProtocolModel):
@@ -62,14 +74,117 @@ class HitlOption(ProtocolModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+def promote_hitl_fields(data: Any) -> Any:
+    """将遗留 `metadata.candidates` 与 `metadata.entityType` 统一升格至扁平顶层字段。"""
+    if not isinstance(data, Mapping):
+        return data
+    out = dict(data)
+    meta = out.get("metadata")
+    if isinstance(meta, Mapping):
+        if not out.get("options") and isinstance(meta.get("candidates"), list):
+            promoted: list[dict[str, Any]] = []
+            for idx, item in enumerate(meta["candidates"]):
+                if not isinstance(item, Mapping):
+                    continue
+                opt_id = str(item.get("id") or item.get("code") or item.get("value") or f"opt_{idx + 1}")
+                opt_label = str(item.get("label") or item.get("name") or item.get("title") or opt_id)
+                entry: dict[str, Any] = {"id": opt_id, "label": opt_label}
+                if item.get("description") is not None:
+                    entry["description"] = str(item["description"])
+                extra = {
+                    str(k): v
+                    for k, v in item.items()
+                    if k not in {"id", "code", "value", "label", "name", "title", "description"}
+                }
+                if extra:
+                    entry["metadata"] = extra
+                promoted.append(entry)
+            if promoted:
+                out["options"] = promoted
+        if not (out.get("entity_type") or out.get("entityType")):
+            meta_et = meta.get("entityType") or meta.get("entity_type")
+            if meta_et is not None:
+                out["entity_type"] = str(meta_et)
+    return out
+
+
 class HitlRequestPayload(ProtocolModel):
-    """HITL 交互确认或高风险工具审批请求载荷。"""
+    """HITL 交互确认、实体消歧或高风险工具审批请求载荷。"""
 
     request_id: str
     kind: HitlKind
     prompt: str
+    entity_type: str | None = None
     options: list[HitlOption] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _promote_legacy_candidates(cls, value: Any) -> Any:
+        return promote_hitl_fields(value)
+
+
+def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | BaseModel) -> AsyncTaskRecord:
+    """增量合并异步任务状态帧，保留非空历史字段并拦截终态后迟到的活跃状态回退。"""
+    raw = patch.model_dump(by_alias=True, exclude_none=True) if isinstance(patch, BaseModel) else dict(patch)
+    task_uid = str(raw.get("taskUid") or raw.get("task_uid") or (prev.task_uid if prev else ""))
+    if not task_uid:
+        raise ValueError("merge_task_record 需要非空 task_uid / taskUid")
+
+    raw_status = raw.get("status")
+    incoming_status = (
+        normalize_task_status(raw_status) if raw_status is not None else (prev.status if prev else "queued")
+    )
+    late_active_ignored = (
+        prev is not None and prev.status in _TERMINAL_TASK_STATUSES and incoming_status in {"queued", "running"}
+    )
+    if late_active_ignored:
+        assert prev is not None
+        final_status: Any = prev.status
+    else:
+        final_status = incoming_status
+
+    pct = None if late_active_ignored else (raw.get("progressPct") if "progressPct" in raw else raw.get("progress_pct"))
+    if pct is None:
+        if final_status == "succeeded":
+            pct = 100
+        elif prev is not None:
+            pct = prev.progress_pct
+        else:
+            pct = 0
+
+    merged_summary: dict[str, Any] = dict(prev.summary_payload) if prev else {}
+    raw_summary = raw.get("summaryPayload") if "summaryPayload" in raw else raw.get("summary_payload")
+    if isinstance(raw_summary, Mapping):
+        merged_summary.update(raw_summary)
+
+    merged: dict[str, Any] = {
+        "task_uid": task_uid,
+        "task_type": raw.get("taskType") or raw.get("task_type") or (prev.task_type if prev else "async_job"),
+        "title": raw.get("title") or (prev.title if prev else task_uid),
+        "status": final_status,
+        "stage": raw.get("stage") if raw.get("stage") is not None else (prev.stage if prev else None),
+        "progress_pct": int(pct),
+        "conversation_uid": (
+            raw.get("conversationUid")
+            or raw.get("conversation_uid")
+            or (prev.conversation_uid if prev else None)
+        ),
+        "artifact": raw.get("artifact") if raw.get("artifact") is not None else (prev.artifact if prev else None),
+        "summary_payload": merged_summary,
+        "error_message": (
+            raw.get("errorMessage")
+            if raw.get("errorMessage") is not None
+            else (
+                raw.get("error_message")
+                if raw.get("error_message") is not None
+                else (prev.error_message if prev else None)
+            )
+        ),
+        "created_at": raw.get("createdAt") or raw.get("created_at") or (prev.created_at if prev else None),
+        "updated_at": raw.get("updatedAt") or raw.get("updated_at") or (prev.updated_at if prev else None),
+    }
+    return AsyncTaskRecord.model_validate(merged)
 
 
 class DecisionTelemetry(ProtocolModel):

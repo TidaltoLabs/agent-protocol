@@ -6,9 +6,34 @@ export type TaskStatus =
   | "cancelled"
   | "interrupted";
 
-export type HitlKind = "clarification" | "approval" | "form";
+export type HitlKind = "clarification" | "disambiguation" | "approval" | "form";
 
 export type GuardSource = "rule" | "decision_model" | "llm_fallback" | "fail_open";
+
+const VALID_TASK_STATUSES = new Set<string>([
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "interrupted"
+]);
+
+const TERMINAL_TASK_STATUSES = new Set<string>(["succeeded", "failed", "cancelled"]);
+
+/**
+ * 将历史任务状态别名 `pending` 归一化为标准 `queued`。
+ */
+export function normalizeTaskStatus(raw: string): TaskStatus {
+  const clean = String(raw).trim().toLowerCase();
+  if (clean === "pending") {
+    return "queued";
+  }
+  if (!VALID_TASK_STATUSES.has(clean)) {
+    throw new Error(`非法 TaskStatus: ${raw}`);
+  }
+  return clean as TaskStatus;
+}
 
 export interface TurnUsage {
   promptTokens: number;
@@ -54,8 +79,55 @@ export interface HitlRequestPayload {
   requestId: string;
   kind: HitlKind;
   prompt: string;
+  entityType?: string | null;
   options: HitlOption[];
   metadata?: Record<string, unknown>;
+}
+
+/**
+ * 安全增量合并异步任务状态帧，保留已有上下文非空字段并屏蔽终态后迟到的活跃状态回退。
+ */
+export function mergeTaskRecord(
+  prev: AsyncTaskRecord | undefined | null,
+  patch: Partial<Omit<AsyncTaskRecord, "status">> & {
+    taskUid?: string;
+    status?: TaskStatus | "pending" | string;
+  }
+): AsyncTaskRecord {
+  const taskUid = patch.taskUid ?? prev?.taskUid ?? "";
+  if (!taskUid) {
+    throw new Error("mergeTaskRecord 需要非空 taskUid");
+  }
+  const incomingStatus = patch.status !== undefined ? normalizeTaskStatus(patch.status) : (prev?.status ?? "queued");
+  const lateActiveIgnored = Boolean(
+    prev && TERMINAL_TASK_STATUSES.has(prev.status) && (incomingStatus === "queued" || incomingStatus === "running")
+  );
+  const finalStatus: TaskStatus = lateActiveIgnored && prev ? prev.status : incomingStatus;
+
+  const progressPct =
+    !lateActiveIgnored && patch.progressPct !== undefined
+      ? patch.progressPct
+      : finalStatus === "succeeded"
+        ? 100
+        : (prev?.progressPct ?? 0);
+
+  return {
+    taskUid,
+    taskType: patch.taskType ?? prev?.taskType ?? "async_job",
+    title: patch.title ?? prev?.title ?? taskUid,
+    status: finalStatus,
+    stage: patch.stage !== undefined ? patch.stage : (prev?.stage ?? null),
+    progressPct,
+    conversationUid: patch.conversationUid ?? prev?.conversationUid,
+    artifact: patch.artifact !== undefined ? patch.artifact : (prev?.artifact ?? null),
+    summaryPayload:
+      prev?.summaryPayload || patch.summaryPayload
+        ? { ...(prev?.summaryPayload ?? {}), ...(patch.summaryPayload ?? {}) }
+        : undefined,
+    errorMessage: patch.errorMessage !== undefined ? patch.errorMessage : (prev?.errorMessage ?? null),
+    createdAt: patch.createdAt ?? prev?.createdAt ?? null,
+    updatedAt: patch.updatedAt ?? prev?.updatedAt ?? null
+  };
 }
 
 export interface DecisionTelemetry {

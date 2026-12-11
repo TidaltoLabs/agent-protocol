@@ -23,6 +23,7 @@ from tidaltolabs.agent_protocol.events import (
     StepStartPayload,
     SubagentStepPayload,
     ThinkingDeltaPayload,
+    build_sse_frame,
     format_sse_frame,
     parse_sse_frame,
 )
@@ -52,9 +53,11 @@ from tidaltolabs.agent_protocol.tasks import (
     HitlRequestPayload,
     TaskStatus,
     TurnUsage,
+    merge_task_record,
+    normalize_task_status,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "__version__",
@@ -99,8 +102,11 @@ __all__ = [
     "ToolCallBlock",
     "ToolResultBlock",
     "TurnUsage",
+    "build_sse_frame",
     "extract_chart_placeholders",
     "format_sse_frame",
+    "merge_task_record",
+    "normalize_task_status",
     "parse_sse_frame",
     "strip_dangling_chart_placeholders",
 ]

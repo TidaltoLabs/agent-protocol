@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## [0.3.0] - 2026-12-11
+
+### 新增与改进
+- **HITL 扁平化与 4 类交互扩展**：`HitlKind` 正式纳入 `disambiguation`（`clarification | disambiguation | approval | form`），新增顶层 `entityType` 字段；输入兼容自动将遗留 `metadata.candidates` 升格为顶层 `options[]`；
+- **通用域标识与去嵌套**：`EvidenceTablePayload` 以 `scopeCode`/`scopeName` 替代领域词汇 `spaceCode`/`spaceName`（保留输入别名兼容归一化），并移除自嵌套 `tables` 字段，统一单帧单表；
+- **熔断终态与任务收敛**：`DonePayload.finishReason` 纳入 `circuit_breaker` 并新增扁平 `reasonDetail`；`TaskStatus` 自动将 `pending` 归一为 `queued`，并新增双端同源 `merge_task_record` / `mergeTaskRecord`（保留已有字段且拦截终态后迟到的活跃状态回退）；
+- **零往返序列化与双端对称强校验**：Python 新增 `build_sse_frame` 与 `SseEventFrame.to_sse()` 消除双重 JSON 往返；TypeScript `parseSseFrame` 补齐 17 类事件的必填字段与枚举对称强校验。
+
 ## [0.2.0] - 2026-12-11
 
 ### 新增

@@ -1,5 +1,5 @@
 import { ProtocolValidationError } from "./errors.js";
-import type { ArtifactRef, HitlKind, HitlOption, TaskStatus } from "./tasks.js";
+import { normalizeTaskStatus, type ArtifactRef, type HitlKind, type HitlOption, type TaskStatus } from "./tasks.js";
 
 /** SSE v1 合法事件类型白名单 */
 export const ALLOWED_EVENTS = [
@@ -124,10 +124,13 @@ export interface EvidenceTablePayload extends SsePayloadBase {
   totalRows: number;
   truncated?: boolean;
   exportTicket?: string | null;
+  scopeCode?: string | null;
+  scopeName?: string | null;
+  /** @deprecated 请优先读取 `scopeCode`；解析时自动兼容归一。 */
   spaceCode?: string | null;
+  /** @deprecated 请优先读取 `scopeName`；解析时自动兼容归一。 */
   spaceName?: string | null;
   maskedColumns?: string[];
-  tables?: Array<Record<string, unknown>> | null;
 }
 
 export interface EvidenceMetaPayload extends SsePayloadBase {
@@ -140,6 +143,7 @@ export interface HitlRequestEventPayload extends SsePayloadBase {
   requestId: string;
   kind: HitlKind;
   prompt: string;
+  entityType?: string | null;
   options: HitlOption[];
   metadata?: Record<string, unknown>;
 }
@@ -162,7 +166,15 @@ export interface AsyncTaskUpdatedPayload extends SsePayloadBase {
 }
 
 export interface DonePayload extends SsePayloadBase {
-  finishReason: "stop" | "max_steps" | "cancelled" | "hitl_paused" | "refused" | "disambiguation_required";
+  finishReason:
+    | "stop"
+    | "max_steps"
+    | "cancelled"
+    | "hitl_paused"
+    | "refused"
+    | "disambiguation_required"
+    | "circuit_breaker";
+  reasonDetail?: string | null;
   usage: Record<string, unknown>;
   telemetry?: Record<string, unknown> | null;
   totalMs?: number | null;
@@ -201,8 +213,205 @@ export interface SseEventFrame {
   payload: SseEventPayload;
 }
 
+const STEP_END_STATUSES = new Set(["ok", "error", "cached", "blocked", "warn"]);
+const SUBAGENT_STEP_STATUSES = new Set(["running", "ok", "error", "cached", "blocked"]);
+const HITL_KINDS = new Set(["clarification", "disambiguation", "approval", "form"]);
+const DONE_REASONS = new Set([
+  "stop",
+  "max_steps",
+  "cancelled",
+  "hitl_paused",
+  "refused",
+  "disambiguation_required",
+  "circuit_breaker"
+]);
+
+function assertString(rec: Record<string, unknown>, field: string, allowEmpty = true): void {
+  const val = rec[field];
+  if (typeof val !== "string" || (!allowEmpty && val.length === 0)) {
+    throw new ProtocolValidationError(
+      "INVALID_JSON_PAYLOAD",
+      `SSE 负载字段 ${field} 必须为${allowEmpty ? "" : "非空"}字符串`
+    );
+  }
+}
+
+function assertNonNegNumber(rec: Record<string, unknown>, field: string): void {
+  const val = rec[field];
+  if (typeof val !== "number" || !Number.isFinite(val) || val < 0) {
+    throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `SSE 负载字段 ${field} 必须为非负数字`);
+  }
+}
+
+function assertPlainObject(val: unknown, field: string): void {
+  if (!val || typeof val !== "object" || Array.isArray(val)) {
+    throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `SSE 负载字段 ${field} 必须为 JSON 对象`);
+  }
+}
+
+function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<string, unknown>): SseEventPayload {
+  const rec: Record<string, unknown> = { ...raw };
+  switch (eventName) {
+    case "run_started":
+      assertString(rec, "runId", false);
+      assertString(rec, "conversationUid", false);
+      assertString(rec, "mode", false);
+      break;
+    case "thinking_delta":
+    case "content_delta":
+      assertString(rec, "delta", true);
+      break;
+    case "content_reset":
+      break;
+    case "context_compacted":
+      assertNonNegNumber(rec, "beforeTokens");
+      assertNonNegNumber(rec, "afterTokens");
+      break;
+    case "step_start":
+      assertString(rec, "stepId", false);
+      assertString(rec, "toolName", false);
+      assertString(rec, "title", false);
+      break;
+    case "step_retry":
+      assertString(rec, "stepId", false);
+      assertString(rec, "reasonCode", false);
+      if (typeof rec.attempt !== "number" || rec.attempt < 1) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "step_retry.attempt 必须为正整数");
+      }
+      if (typeof rec.maxAttempts !== "number" || rec.maxAttempts < 1) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "step_retry.maxAttempts 必须为正整数");
+      }
+      break;
+    case "step_end":
+      assertString(rec, "stepId", false);
+      if (typeof rec.status !== "string" || !STEP_END_STATUSES.has(rec.status)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 step_end.status: ${String(rec.status)}`);
+      }
+      assertNonNegNumber(rec, "latencyMs");
+      break;
+    case "subagent_step":
+      assertString(rec, "parentStepId", false);
+      assertString(rec, "subagentId", false);
+      assertString(rec, "subagentTitle", false);
+      assertString(rec, "stepId", false);
+      assertString(rec, "title", false);
+      if (typeof rec.status !== "string" || !SUBAGENT_STEP_STATUSES.has(rec.status)) {
+        throw new ProtocolValidationError(
+          "INVALID_JSON_PAYLOAD",
+          `非法 subagent_step.status: ${String(rec.status)}`
+        );
+      }
+      break;
+    case "chart":
+      assertString(rec, "chartId", false);
+      assertString(rec, "chartType", false);
+      assertString(rec, "title", true);
+      if (rec.option !== undefined) {
+        assertPlainObject(rec.option, "option");
+      }
+      break;
+    case "evidence_table": {
+      assertString(rec, "tableId", false);
+      assertString(rec, "title", true);
+      if (!Array.isArray(rec.columns) || !Array.isArray(rec.rows)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "evidence_table 必须包含数组 columns 与 rows");
+      }
+      assertNonNegNumber(rec, "totalRows");
+      const sc = rec.scopeCode ?? rec.spaceCode;
+      const sn = rec.scopeName ?? rec.spaceName;
+      if (sc !== undefined && rec.scopeCode === undefined) rec.scopeCode = sc;
+      if (sn !== undefined && rec.scopeName === undefined) rec.scopeName = sn;
+      delete rec.tables;
+      break;
+    }
+    case "evidence_meta":
+      if (rec.citations !== undefined && !Array.isArray(rec.citations)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "evidence_meta.citations 必须为数组");
+      }
+      break;
+    case "hitl_request": {
+      assertString(rec, "requestId", false);
+      assertString(rec, "prompt", true);
+      if (typeof rec.kind !== "string" || !HITL_KINDS.has(rec.kind)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 hitl_request.kind: ${String(rec.kind)}`);
+      }
+      const meta =
+        rec.metadata && typeof rec.metadata === "object" && !Array.isArray(rec.metadata)
+          ? (rec.metadata as Record<string, unknown>)
+          : null;
+      if ((!Array.isArray(rec.options) || rec.options.length === 0) && meta && Array.isArray(meta.candidates)) {
+        rec.options = meta.candidates
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+          .map((item, idx) => {
+            const id = String(item.id ?? item.code ?? item.value ?? `opt_${idx + 1}`);
+            const label = String(item.label ?? item.name ?? item.title ?? id);
+            return {
+              id,
+              label,
+              ...(item.description !== undefined ? { description: String(item.description) } : {})
+            };
+          });
+      }
+      if (!Array.isArray(rec.options)) {
+        rec.options = [];
+      }
+      if (rec.entityType === undefined && meta && typeof meta.entityType === "string") {
+        rec.entityType = meta.entityType;
+      }
+      break;
+    }
+    case "async_task_created":
+      assertString(rec, "taskUid", false);
+      assertString(rec, "taskType", false);
+      assertString(rec, "title", true);
+      if (typeof rec.status !== "string") {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "async_task_created.status 缺失");
+      }
+      try {
+        rec.status = normalizeTaskStatus(rec.status);
+      } catch (err) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", (err as Error).message);
+      }
+      break;
+    case "async_task_updated":
+      assertString(rec, "taskUid", false);
+      if (typeof rec.status !== "string") {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "async_task_updated.status 缺失");
+      }
+      try {
+        rec.status = normalizeTaskStatus(rec.status);
+      } catch (err) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", (err as Error).message);
+      }
+      if (rec.progressPct !== undefined && rec.progressPct !== null) {
+        const pct = rec.progressPct;
+        if (typeof pct !== "number" || pct < 0 || pct > 100) {
+          throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "async_task_updated.progressPct 必须在 0~100 之间");
+        }
+      }
+      break;
+    case "done":
+      if (typeof rec.finishReason !== "string" || !DONE_REASONS.has(rec.finishReason)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 done.finishReason: ${String(rec.finishReason)}`);
+      }
+      if (rec.usage === undefined) {
+        rec.usage = {};
+      }
+      assertPlainObject(rec.usage, "usage");
+      break;
+    case "error":
+      assertString(rec, "errorCode", false);
+      assertString(rec, "message", true);
+      if (typeof rec.retryable !== "boolean") {
+        rec.retryable = Boolean(rec.retryable ?? false);
+      }
+      break;
+  }
+  return rec as SseEventPayload;
+}
+
 /**
- * 解析并校验标准 SSE v1 事件文本帧。
+ * 解析并校验标准 SSE v1 事件文本帧（对称执行 17 类事件必填字段与枚举校验）。
  *
  * @param raw - 原始 SSE 文本块
  * @returns 强类型事件帧对象
@@ -248,15 +457,18 @@ export function parseSseFrame(raw: string): SseEventFrame {
     throw new ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段");
   }
 
+  const typedEvent = eventName as SseEventType;
+  const payload = normalizeAndValidateEventRecord(typedEvent, record);
+
   return {
-    event: eventName as SseEventType,
+    event: typedEvent,
     seq: seqVal,
-    payload: record as SseEventPayload
+    payload
   };
 }
 
 /**
- * 将事件名与载荷序列化为标准 SSE v1 文本帧。
+ * 将事件名与载荷序列化为标准 SSE v1 文本帧（附带对称契约校验与状态归一化）。
  *
  * @param eventName - 事件名称
  * @param payload - 包含正整数 seq 的载荷对象
@@ -269,5 +481,6 @@ export function formatSseFrame(eventName: SseEventType, payload: SsePayloadBase)
   if (typeof payload.seq !== "number" || !Number.isInteger(payload.seq) || payload.seq < 1) {
     throw new ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段");
   }
-  return `id: ${payload.seq}\nevent: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  const normalized = normalizeAndValidateEventRecord(eventName, payload as Record<string, unknown>);
+  return `id: ${payload.seq}\nevent: ${eventName}\ndata: ${JSON.stringify(normalized)}\n\n`;
 }

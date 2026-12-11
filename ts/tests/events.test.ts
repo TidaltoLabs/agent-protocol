@@ -5,7 +5,12 @@ import {
   ALLOWED_EVENTS,
   ProtocolValidationError,
   formatSseFrame,
-  parseSseFrame
+  mergeTaskRecord,
+  normalizeTaskStatus,
+  parseSseFrame,
+  type DonePayload,
+  type EvidenceTablePayload,
+  type HitlRequestEventPayload
 } from "../src/index.js";
 
 describe("SSE v1 帧解析与序列化", () => {
@@ -106,5 +111,65 @@ describe("SSE v1 帧解析与序列化", () => {
         }
       }
     }
+  });
+
+  it("0.3.0 扁平化与 17 类事件对称强校验应生效", () => {
+    // 1. spaceCode 兼容归一到 scopeCode，disambiguation + candidates 自动升格，pending -> queued
+    const tbl = parseSseFrame(
+      formatSseFrame("evidence_table", {
+        seq: 1,
+        tableId: "t1",
+        title: "明细",
+        columns: ["a"],
+        rows: [[1]],
+        totalRows: 1,
+        spaceCode: "org.exam",
+        spaceName: "体检域"
+      })
+    );
+    const tblPayload = tbl.payload as EvidenceTablePayload;
+    expect(tblPayload.scopeCode).toBe("org.exam");
+    expect(tblPayload.scopeName).toBe("体检域");
+
+    const hitl = parseSseFrame(
+      'id: 2\nevent: hitl_request\ndata: {"seq":2,"requestId":"h2","kind":"disambiguation","prompt":"选哪一个","metadata":{"entityType":"person","candidates":[{"id":"p1","name":"张三"}]}}\n\n'
+    );
+    const hitlPayload = hitl.payload as HitlRequestEventPayload;
+    expect(hitlPayload.kind).toBe("disambiguation");
+    expect(hitlPayload.entityType).toBe("person");
+    expect(hitlPayload.options[0]?.label).toBe("张三");
+
+    const done = parseSseFrame(
+      formatSseFrame("done", {
+        seq: 3,
+        finishReason: "circuit_breaker",
+        reasonDetail: "连续失败两次",
+        usage: {}
+      })
+    );
+    expect((done.payload as DonePayload).reasonDetail).toBe("连续失败两次");
+
+    // 2. task 归一化与终态防回退
+    expect(normalizeTaskStatus("pending")).toBe("queued");
+    const t1 = mergeTaskRecord(null, { taskUid: "t_1", taskType: "excel_export", title: "导出", status: "pending" });
+    expect(t1.status).toBe("queued");
+    const t2 = mergeTaskRecord(t1, { taskUid: "t_1", status: "succeeded" });
+    expect(t2.progressPct).toBe(100);
+    const t3 = mergeTaskRecord(t2, { taskUid: "t_1", status: "running", progressPct: 20 });
+    expect(t3.status).toBe("succeeded");
+
+    // 3. 17 类事件必填字段缺失对称校验
+    expect(() =>
+      parseSseFrame('event: run_started\ndata: {"seq":1,"runId":"r1"}\n\n')
+    ).toThrow(ProtocolValidationError);
+    expect(() =>
+      parseSseFrame('event: step_end\ndata: {"seq":2,"stepId":"s1","status":"invalid_st","latencyMs":10}\n\n')
+    ).toThrow(ProtocolValidationError);
+    expect(() =>
+      parseSseFrame('event: evidence_table\ndata: {"seq":3,"tableId":"t1","title":"x","columns":[],"rows":"bad","totalRows":0}\n\n')
+    ).toThrow(ProtocolValidationError);
+    expect(() =>
+      parseSseFrame('event: done\ndata: {"seq":4,"finishReason":"bogus","usage":{}}\n\n')
+    ).toThrow(ProtocolValidationError);
   });
 });

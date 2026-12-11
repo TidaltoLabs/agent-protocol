@@ -37,6 +37,7 @@ export type {
   ToolResultBlock
 } from "./messages.js";
 export { extractChartPlaceholders, stripDanglingChartPlaceholders } from "./placeholders.js";
+export { mergeTaskRecord, normalizeTaskStatus } from "./tasks.js";
 export type {
   ArtifactRef,
   AsyncTaskRecord,
