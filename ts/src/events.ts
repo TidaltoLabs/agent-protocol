@@ -1,7 +1,14 @@
 import { ProtocolValidationError } from "./errors.js";
-import { normalizeTaskStatus, type ArtifactRef, type HitlKind, type HitlOption, type TaskStatus } from "./tasks.js";
+import {
+  normalizeTaskStatus,
+  type ArtifactRef,
+  type HitlFormField,
+  type HitlKind,
+  type HitlOption,
+  type TaskStatus
+} from "./tasks.js";
 
-/** SSE v1 合法事件类型白名单 */
+/** SSE v1 合法事件类型白名单（18 类） */
 export const ALLOWED_EVENTS = [
   "run_started",
   "thinking_delta",
@@ -13,6 +20,7 @@ export const ALLOWED_EVENTS = [
   "step_end",
   "subagent_step",
   "chart",
+  "custom_artifact",
   "evidence_table",
   "evidence_meta",
   "hitl_request",
@@ -116,6 +124,16 @@ export interface ChartArtifactPayload extends SsePayloadBase {
   diagramCode?: string | null;
 }
 
+export interface CustomArtifactPayload extends SsePayloadBase {
+  artifactId: string;
+  artifactType: string;
+  title: string;
+  mode: "replace" | "merge" | "append";
+  data: Record<string, unknown>;
+  schemaVersion?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
 export interface EvidenceTablePayload extends SsePayloadBase {
   tableId: string;
   title: string;
@@ -145,6 +163,10 @@ export interface HitlRequestEventPayload extends SsePayloadBase {
   prompt: string;
   entityType?: string | null;
   options: HitlOption[];
+  multiSelect?: boolean;
+  fields?: HitlFormField[];
+  initialValues?: Record<string, unknown>;
+  submitLabel?: string | null;
   metadata?: Record<string, unknown>;
 }
 
@@ -199,6 +221,7 @@ export type SseEventPayload =
   | StepEndPayload
   | SubagentStepPayload
   | ChartArtifactPayload
+  | CustomArtifactPayload
   | EvidenceTablePayload
   | EvidenceMetaPayload
   | HitlRequestEventPayload
@@ -215,6 +238,7 @@ export interface SseEventFrame {
 
 const STEP_END_STATUSES = new Set(["ok", "error", "cached", "blocked", "warn"]);
 const SUBAGENT_STEP_STATUSES = new Set(["running", "ok", "error", "cached", "blocked"]);
+const CUSTOM_ARTIFACT_MODES = new Set(["replace", "merge", "append"]);
 const HITL_KINDS = new Set(["clarification", "disambiguation", "approval", "form"]);
 const DONE_REASONS = new Set([
   "stop",
@@ -310,6 +334,25 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
         assertPlainObject(rec.option, "option");
       }
       break;
+    case "custom_artifact":
+      assertString(rec, "artifactId", false);
+      assertString(rec, "artifactType", false);
+      if (rec.title === undefined) {
+        rec.title = "";
+      } else {
+        assertString(rec, "title", true);
+      }
+      if (rec.mode === undefined) {
+        rec.mode = "replace";
+      } else if (typeof rec.mode !== "string" || !CUSTOM_ARTIFACT_MODES.has(rec.mode)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 custom_artifact.mode: ${String(rec.mode)}`);
+      }
+      if (rec.data === undefined) {
+        rec.data = {};
+      } else {
+        assertPlainObject(rec.data, "data");
+      }
+      break;
     case "evidence_table": {
       assertString(rec, "tableId", false);
       assertString(rec, "title", true);
@@ -357,6 +400,12 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       }
       if (rec.entityType === undefined && meta && typeof meta.entityType === "string") {
         rec.entityType = meta.entityType;
+      }
+      if (rec.fields !== undefined && !Array.isArray(rec.fields)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.fields 必须为数组");
+      }
+      if (rec.initialValues !== undefined) {
+        assertPlainObject(rec.initialValues, "initialValues");
       }
       break;
     }

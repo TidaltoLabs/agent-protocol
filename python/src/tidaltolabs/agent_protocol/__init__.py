@@ -1,5 +1,11 @@
 """TidaltoLabs Agent Protocol（Python 端对外导出入口）。"""
 
+from tidaltolabs.agent_protocol.audit import (
+    ToolAuditRecord,
+    ToolAuditStatus,
+    TurnAuditRecord,
+    TurnAuditStatus,
+)
 from tidaltolabs.agent_protocol.errors import ProtocolValidationError
 from tidaltolabs.agent_protocol.events import (
     ALLOWED_EVENTS,
@@ -9,6 +15,7 @@ from tidaltolabs.agent_protocol.events import (
     ContentDeltaPayload,
     ContentResetPayload,
     ContextCompactedPayload,
+    CustomArtifactPayload,
     DonePayload,
     ErrorPayload,
     EvidenceMetaPayload,
@@ -40,14 +47,28 @@ from tidaltolabs.agent_protocol.messages import (
     ToolResultBlock,
 )
 from tidaltolabs.agent_protocol.placeholders import (
+    ArtifactPlaceholder,
+    extract_artifact_placeholders,
     extract_chart_placeholders,
+    strip_dangling_artifact_placeholders,
     strip_dangling_chart_placeholders,
+)
+from tidaltolabs.agent_protocol.snapshot import (
+    CustomArtifactRecord,
+    SnapshotStepRecord,
+    SnapshotStepRetryRecord,
+    SnapshotSubagentStepRecord,
+    TurnFrameAccumulator,
+    TurnSnapshot,
+    TurnSnapshotStatus,
 )
 from tidaltolabs.agent_protocol.tasks import (
     ArtifactRef,
     AsyncTaskRecord,
     DecisionTelemetry,
     GuardSource,
+    HitlFieldType,
+    HitlFormField,
     HitlKind,
     HitlOption,
     HitlRequestPayload,
@@ -57,11 +78,12 @@ from tidaltolabs.agent_protocol.tasks import (
     normalize_task_status,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "__version__",
     "ALLOWED_EVENTS",
+    "ArtifactPlaceholder",
     "ArtifactRef",
     "ArtifactRefBlock",
     "AsyncTaskCreatedPayload",
@@ -73,12 +95,16 @@ __all__ = [
     "ContentDeltaPayload",
     "ContentResetPayload",
     "ContextCompactedPayload",
+    "CustomArtifactPayload",
+    "CustomArtifactRecord",
     "DecisionTelemetry",
     "DonePayload",
     "ErrorPayload",
     "EvidenceMetaPayload",
     "EvidenceTablePayload",
     "GuardSource",
+    "HitlFieldType",
+    "HitlFormField",
     "HitlKind",
     "HitlOption",
     "HitlRequestEventPayload",
@@ -88,6 +114,9 @@ __all__ = [
     "ProtocolModel",
     "ProtocolValidationError",
     "RunStartedPayload",
+    "SnapshotStepRecord",
+    "SnapshotStepRetryRecord",
+    "SnapshotSubagentStepRecord",
     "SseEventFrame",
     "SseEventPayload",
     "SseEventType",
@@ -99,14 +128,23 @@ __all__ = [
     "TextBlock",
     "ThinkingBlock",
     "ThinkingDeltaPayload",
+    "ToolAuditRecord",
+    "ToolAuditStatus",
     "ToolCallBlock",
     "ToolResultBlock",
+    "TurnAuditRecord",
+    "TurnAuditStatus",
+    "TurnFrameAccumulator",
+    "TurnSnapshot",
+    "TurnSnapshotStatus",
     "TurnUsage",
     "build_sse_frame",
+    "extract_artifact_placeholders",
     "extract_chart_placeholders",
     "format_sse_frame",
     "merge_task_record",
     "normalize_task_status",
     "parse_sse_frame",
+    "strip_dangling_artifact_placeholders",
     "strip_dangling_chart_placeholders",
 ]

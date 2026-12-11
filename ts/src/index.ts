@@ -1,3 +1,9 @@
+export {
+  type ToolAuditRecord,
+  type ToolAuditStatus,
+  type TurnAuditRecord,
+  type TurnAuditStatus
+} from "./audit.js";
 export { ProtocolValidationError, type ProtocolErrorCode } from "./errors.js";
 export {
   ALLOWED_EVENTS,
@@ -9,6 +15,7 @@ export {
   type ContentDeltaPayload,
   type ContentResetPayload,
   type ContextCompactedPayload,
+  type CustomArtifactPayload,
   type DonePayload,
   type ErrorPayload,
   type EvidenceMetaPayload,
@@ -36,13 +43,29 @@ export type {
   ToolCallBlock,
   ToolResultBlock
 } from "./messages.js";
-export { extractChartPlaceholders, stripDanglingChartPlaceholders } from "./placeholders.js";
+export {
+  extractArtifactPlaceholders,
+  extractChartPlaceholders,
+  stripDanglingArtifactPlaceholders,
+  stripDanglingChartPlaceholders,
+  type ArtifactPlaceholder
+} from "./placeholders.js";
+export type {
+  CustomArtifactRecord,
+  SnapshotStepRecord,
+  SnapshotStepRetryRecord,
+  SnapshotSubagentStepRecord,
+  TurnSnapshot,
+  TurnSnapshotStatus
+} from "./snapshot.js";
 export { mergeTaskRecord, normalizeTaskStatus } from "./tasks.js";
 export type {
   ArtifactRef,
   AsyncTaskRecord,
   DecisionTelemetry,
   GuardSource,
+  HitlFieldType,
+  HitlFormField,
   HitlKind,
   HitlOption,
   HitlRequestPayload,

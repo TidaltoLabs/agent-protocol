@@ -11,7 +11,7 @@
 
 ## 协议核心规范
 
-### 1. SSE v1 17 类流式事件帧（全部强制携带正整数 `seq`）
+### 1. SSE v1 18 类流式事件帧（全部强制携带正整数 `seq`）
 
 | 事件名 | 关键负载字段 | 触发时机与语义 |
 | --- | --- | --- |
@@ -25,9 +25,10 @@
 | `step_end` | `stepId`, `status` (`ok`/`error`/`cached`/`blocked`/`warn`), `latencyMs`, `summary?`, `errorCode?`, `masked?` | 工具执行结束或缓存短路/策略拦截收口 |
 | `subagent_step` | `parentStepId`, `subagentId`, `subagentTitle`, `stepId`, `status`, `title`, `summary?` | 深度=1 子代理嵌套步骤实时透传 |
 | `chart` | `chartId`, `chartType`, `title`, `option`, `diagramCode?` | 内联 ECharts/结构图证据产物 |
+| `custom_artifact` | `artifactId`, `artifactType`, `title`, `mode`, `data`, `schemaVersion?` | 开放自定义交付物事件（`replace`/`merge`/`append` 实时更新画布/组件） |
 | `evidence_table` | `tableId`, `title`, `columns`, `rows`, `totalRows`, `scopeCode?`, `scopeName?`, `truncated?`, `exportTicket?` | 结构化明细表格证据 |
 | `evidence_meta` | `citations`, `sqlTrace?`, `metadata?` | 引用来源与 SQL 溯源元数据 |
-| `hitl_request` | `requestId`, `kind` (`clarification`/`disambiguation`/`approval`/`form`), `prompt`, `entityType?`, `options` | 人工澄清、实体消歧、高风险审批或表单暂停卡 |
+| `hitl_request` | `requestId`, `kind` (`clarification`/`disambiguation`/`approval`/`form`), `prompt`, `entityType?`, `options`, `fields?`, `multiSelect?` | 人工澄清、实体消歧、高风险审批、多选或结构化动态表单暂停卡 |
 | `async_task_created` | `taskUid`, `taskType`, `title`, `status`, `summaryPayload?` | 异步后台长任务创建事件（兼容 `pending -> queued`） |
 | `async_task_updated` | `taskUid`, `status`, `stage?`, `progressPct?`, `artifact?`, `errorMessage?` | 异步任务阶段推进及产物交付终态 |
 | `done` | `finishReason` (`stop`/`max_steps`/`cancelled`/`hitl_paused`/`refused`/`disambiguation_required`/`circuit_breaker`), `reasonDetail?`, `usage`, `telemetry?` | 回合正常/暂停/熔断/中止终态帧 |

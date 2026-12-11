@@ -1,0 +1,141 @@
+"""TurnSnapshot、TurnFrameAccumulator、审计契约与结构化 HITL 表单单元测试。"""
+
+from __future__ import annotations
+
+from tidaltolabs.agent_protocol import (
+    HitlFormField,
+    HitlOption,
+    HitlRequestPayload,
+    ToolAuditRecord,
+    TurnAuditRecord,
+    TurnFrameAccumulator,
+    build_sse_frame,
+    extract_artifact_placeholders,
+    strip_dangling_artifact_placeholders,
+)
+
+
+def test_artifact_placeholders_and_hitl_form_fields() -> None:
+    """验证 [[artifact:<type>:<id>]] 占位符提取/清理以及动态表单 HITL 字段序列化。"""
+    text = "先查看画布：\n\n[[artifact:canvas:doc_1|title=汇总]]\n\n[[artifact:code_diff:missing]]\n\n完成。"
+    extracted = extract_artifact_placeholders(text)
+    assert [(item.artifact_type, item.artifact_id) for item in extracted] == [
+        ("canvas", "doc_1"),
+        ("code_diff", "missing"),
+    ]
+    cleaned = strip_dangling_artifact_placeholders(text, ["canvas:doc_1"])
+    assert "[[artifact:canvas:doc_1|title=汇总]]" in cleaned
+    assert "missing" not in cleaned
+
+    form_hitl = HitlRequestPayload(
+        request_id="req_form_1",
+        kind="form",
+        prompt="请补充分析筛选参数",
+        multi_select=True,
+        submit_label="提交执行",
+        initial_values={"dept": "one"},
+        fields=[
+            HitlFormField(
+                name="dept",
+                label="目标单位",
+                field_type="select",
+                required=True,
+                options=[HitlOption(id="one", label="第一单位")],
+            ),
+            HitlFormField(name="windowDays", label="天数", field_type="number", default_value=30),
+        ],
+    )
+    dumped = form_hitl.model_dump(by_alias=True)
+    assert dumped["multiSelect"] is True
+    assert dumped["submitLabel"] == "提交执行"
+    assert dumped["fields"][0]["fieldType"] == "select"
+
+
+def test_turn_frame_accumulator_and_audit_records() -> None:
+    """验证 TurnFrameAccumulator 完整归约 18 类事件、custom_artifact 增量合并及悬空锚点清理。"""
+    acc = TurnFrameAccumulator()
+    frames = [
+        build_sse_frame(1, "run_started", {"runId": "r_1", "conversationUid": "c_1", "mode": "data"}),
+        build_sse_frame(2, "thinking_delta", {"delta": "分析需求", "elapsedMs": 150, "done": True}),
+        build_sse_frame(3, "step_start", {"stepId": "s1", "toolName": "query", "title": "查询"}),
+        build_sse_frame(4, "step_retry", {"stepId": "s1", "attempt": 1, "maxAttempts": 2, "reasonCode": "SQL_LIMIT"}),
+        build_sse_frame(5, "step_end", {"stepId": "s1", "status": "warn", "latencyMs": 40, "masked": True}),
+        build_sse_frame(
+            6,
+            "custom_artifact",
+            {
+                "artifactId": "cv_1",
+                "artifactType": "canvas",
+                "title": "画布草稿",
+                "mode": "replace",
+                "data": {"items": ["A"], "summary": "首段"},
+            },
+        ),
+        build_sse_frame(
+            7,
+            "custom_artifact",
+            {
+                "artifactId": "cv_1",
+                "artifactType": "canvas",
+                "title": "画布草稿",
+                "mode": "append",
+                "data": {"items": ["B"], "summary": "+二段"},
+            },
+        ),
+        build_sse_frame(8, "content_delta", {"delta": "旧独白"}),
+        build_sse_frame(9, "content_reset", {"reason": "rewrite"}),
+        build_sse_frame(
+            10,
+            "content_delta",
+            {"delta": "见画布：\n[[artifact:canvas:cv_1]]\n[[chart:missing]]"},
+        ),
+        build_sse_frame(
+            11,
+            "done",
+            {"finishReason": "stop", "usage": {"totalTokens": 120}, "totalMs": 300, "totalSteps": 1},
+        ),
+    ]
+    for f in frames:
+        acc.apply(f)
+    # 重复 seq 幂等跳过
+    acc.apply(frames[-1])
+
+    snap = acc.to_snapshot()
+    assert snap.status == "completed"
+    assert snap.thinking_elapsed_ms == 150
+    assert snap.steps[0].status == "warn"
+    assert snap.steps[0].masked is True
+    assert snap.steps[0].retries[0].reason_code == "SQL_LIMIT"
+    assert snap.custom_artifacts[0].data["items"] == ["A", "B"]
+    assert snap.custom_artifacts[0].data["summary"] == "首段+二段"
+    assert "[[artifact:canvas:cv_1]]" in snap.clean_content
+    assert "missing" not in snap.clean_content
+
+    turn_audit = TurnAuditRecord(
+        run_id="r_1",
+        conversation_uid="c_1",
+        user_id="1001",
+        mode="data",
+        status="succeeded",
+        total_steps=1,
+        tool_call_count=1,
+        latency_ms=300,
+        ttft_ms=80,
+        system1_ready=True,
+        guard_source="decision_model",
+    )
+    tool_audit = ToolAuditRecord(
+        audit_uid="aud_1",
+        run_id="r_1",
+        conversation_uid="c_1",
+        user_id="1001",
+        mode="data",
+        step_id="s1",
+        tool_name="query",
+        status="warn",
+        masked=True,
+        retry_count=1,
+        latency_ms=40,
+    )
+    assert turn_audit.model_dump(by_alias=True)["ttftMs"] == 80
+    assert tool_audit.model_dump(by_alias=True)["auditUid"] == "aud_1"

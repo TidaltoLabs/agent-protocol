@@ -1,4 +1,4 @@
-"""任务账本、HITL 交互确认、Token 用量与决策遥测通用模型。"""
+"""任务账本、HITL 交互确认（含动态表单/多选）、Token 用量与决策遥测通用模型。"""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ TaskStatus = Annotated[
     BeforeValidator(normalize_task_status),
 ]
 HitlKind = Literal["clarification", "disambiguation", "approval", "form"]
+HitlFieldType = Literal["text", "textarea", "number", "select", "multiselect", "boolean", "date"]
 GuardSource = Literal["rule", "decision_model", "llm_fallback", "fail_open"]
 _TERMINAL_TASK_STATUSES: frozenset[str] = frozenset({"succeeded", "failed", "cancelled"})
 
@@ -74,6 +75,19 @@ class HitlOption(ProtocolModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class HitlFormField(ProtocolModel):
+    """HITL 动态结构化表单字段定义。"""
+
+    name: str
+    label: str
+    field_type: HitlFieldType = "text"
+    required: bool = False
+    placeholder: str | None = None
+    default_value: Any = None
+    options: list[HitlOption] = Field(default_factory=list)
+    description: str | None = None
+
+
 def promote_hitl_fields(data: Any) -> Any:
     """将遗留 `metadata.candidates` 与 `metadata.entityType` 统一升格至扁平顶层字段。"""
     if not isinstance(data, Mapping):
@@ -109,13 +123,17 @@ def promote_hitl_fields(data: Any) -> Any:
 
 
 class HitlRequestPayload(ProtocolModel):
-    """HITL 交互确认、实体消歧或高风险工具审批请求载荷。"""
+    """HITL 交互确认、实体消歧、多选或结构化动态表单请求载荷。"""
 
     request_id: str
     kind: HitlKind
     prompt: str
     entity_type: str | None = None
     options: list[HitlOption] = Field(default_factory=list)
+    multi_select: bool = False
+    fields: list[HitlFormField] = Field(default_factory=list)
+    initial_values: dict[str, Any] = Field(default_factory=dict)
+    submit_label: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")

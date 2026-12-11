@@ -8,6 +8,15 @@ export type TaskStatus =
 
 export type HitlKind = "clarification" | "disambiguation" | "approval" | "form";
 
+export type HitlFieldType =
+  | "text"
+  | "textarea"
+  | "number"
+  | "select"
+  | "multiselect"
+  | "boolean"
+  | "date";
+
 export type GuardSource = "rule" | "decision_model" | "llm_fallback" | "fail_open";
 
 const VALID_TASK_STATUSES = new Set<string>([
@@ -75,12 +84,27 @@ export interface HitlOption {
   metadata?: Record<string, unknown>;
 }
 
+export interface HitlFormField {
+  name: string;
+  label: string;
+  fieldType: HitlFieldType;
+  required?: boolean;
+  placeholder?: string | null;
+  defaultValue?: unknown;
+  options?: HitlOption[];
+  description?: string | null;
+}
+
 export interface HitlRequestPayload {
   requestId: string;
   kind: HitlKind;
   prompt: string;
   entityType?: string | null;
   options: HitlOption[];
+  multiSelect?: boolean;
+  fields?: HitlFormField[];
+  initialValues?: Record<string, unknown>;
+  submitLabel?: string | null;
   metadata?: Record<string, unknown>;
 }
 

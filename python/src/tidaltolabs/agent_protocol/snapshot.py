@@ -1,0 +1,466 @@
+"""流式与历史落库同构的单轮状态快照（TurnSnapshot）及帧聚合器（TurnFrameAccumulator）。"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Literal
+
+from pydantic import Field
+
+from tidaltolabs.agent_protocol.events import (
+    AsyncTaskCreatedPayload,
+    AsyncTaskUpdatedPayload,
+    ChartArtifactPayload,
+    ContentDeltaPayload,
+    ContextCompactedPayload,
+    CustomArtifactPayload,
+    DonePayload,
+    ErrorPayload,
+    EvidenceMetaPayload,
+    EvidenceTablePayload,
+    HitlRequestEventPayload,
+    RunStartedPayload,
+    SseEventFrame,
+    StepEndPayload,
+    StepRetryPayload,
+    StepStartPayload,
+    SubagentStepPayload,
+    ThinkingDeltaPayload,
+)
+from tidaltolabs.agent_protocol.messages import ProtocolModel
+from tidaltolabs.agent_protocol.placeholders import (
+    strip_dangling_artifact_placeholders,
+    strip_dangling_chart_placeholders,
+)
+from tidaltolabs.agent_protocol.tasks import (
+    AsyncTaskRecord,
+    HitlRequestPayload,
+    merge_task_record,
+)
+
+TurnSnapshotStatus = Literal[
+    "idle",
+    "streaming",
+    "awaiting_hitl",
+    "completed",
+    "cancelled",
+    "refused",
+    "error",
+]
+
+
+class SnapshotSubagentStepRecord(ProtocolModel):
+    """快照内嵌的子代理执行步骤记录。"""
+
+    step_id: str
+    subagent_id: str
+    subagent_title: str
+    title: str
+    status: Literal["running", "ok", "error", "cached", "blocked"]
+    summary: str | None = None
+
+
+class SnapshotStepRetryRecord(ProtocolModel):
+    """快照内嵌的工具或护栏自愈重试记录。"""
+
+    attempt: int = Field(ge=1)
+    max_attempts: int = Field(ge=1)
+    reason_code: str
+    reason_text: str = ""
+    fix_hint: str = ""
+
+
+class SnapshotStepRecord(ProtocolModel):
+    """快照内嵌的主循环步骤卡片记录。"""
+
+    step_id: str
+    tool_name: str
+    title: str
+    stage: str | None = None
+    step_index: int | None = None
+    phase: str | None = None
+    category: str | None = None
+    status: Literal["running", "ok", "error", "cached", "blocked", "warn"] = "ok"
+    latency_ms: int = 0
+    ok: bool | None = None
+    summary: str | None = None
+    error_code: str | None = None
+    args_summary: dict[str, Any] | None = None
+    result_summary: dict[str, Any] | None = None
+    masked: bool = False
+    retries: list[SnapshotStepRetryRecord] = Field(default_factory=list)
+    subagent_steps: list[SnapshotSubagentStepRecord] = Field(default_factory=list)
+
+
+class CustomArtifactRecord(ProtocolModel):
+    """持久化或流式汇总后的开放自定义交付物记录。"""
+
+    artifact_id: str
+    artifact_type: str
+    title: str = ""
+    data: dict[str, Any] = Field(default_factory=dict)
+    schema_version: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TurnSnapshot(ProtocolModel):
+    """流式态与历史回放态 100% 同构的单轮对话完整快照。"""
+
+    run_id: str = ""
+    conversation_uid: str = ""
+    mode: str = "default"
+    status: TurnSnapshotStatus = "completed"
+    finish_reason: str | None = None
+    reason_detail: str | None = None
+    thinking_text: str = ""
+    thinking_elapsed_ms: int = 0
+    content: str = ""
+    clean_content: str = ""
+    steps: list[SnapshotStepRecord] = Field(default_factory=list)
+    charts: list[dict[str, Any]] = Field(default_factory=list)
+    custom_artifacts: list[CustomArtifactRecord] = Field(default_factory=list)
+    evidence_tables: list[dict[str, Any]] = Field(default_factory=list)
+    citations: list[dict[str, Any]] = Field(default_factory=list)
+    sql_trace: dict[str, Any] | None = None
+    evidence_meta: dict[str, Any] = Field(default_factory=dict)
+    context_compacted: dict[str, Any] | None = None
+    pending_hitl: HitlRequestPayload | None = None
+    tasks: list[AsyncTaskRecord] = Field(default_factory=list)
+    usage: dict[str, Any] = Field(default_factory=dict)
+    telemetry: dict[str, Any] | None = None
+    total_ms: int | None = None
+    total_steps: int | None = None
+    error: dict[str, Any] | None = None
+
+
+def _merge_custom_artifact(
+    existing: CustomArtifactRecord | None,
+    payload: CustomArtifactPayload,
+) -> CustomArtifactRecord:
+    """按 replace / merge / append 三种语义增量归约自定义交付物。"""
+    incoming_data = dict(payload.data)
+    if existing is None or payload.mode == "replace":
+        return CustomArtifactRecord(
+            artifact_id=payload.artifact_id,
+            artifact_type=payload.artifact_type,
+            title=payload.title or (existing.title if existing else ""),
+            data=incoming_data,
+            schema_version=payload.schema_version if payload.schema_version is not None else (
+                existing.schema_version if existing else None
+            ),
+            metadata={**(existing.metadata if existing else {}), **payload.metadata},
+        )
+
+    next_data = dict(existing.data)
+    if payload.mode == "merge":
+        next_data.update(incoming_data)
+    elif payload.mode == "append":
+        old_items = next_data.get("items")
+        new_items = incoming_data.get("items")
+        if isinstance(old_items, list) and isinstance(new_items, list):
+            next_data["items"] = [*old_items, *new_items]
+        for k, v in incoming_data.items():
+            if k == "items" and isinstance(old_items, list) and isinstance(new_items, list):
+                continue
+            if k in next_data and isinstance(next_data[k], str) and isinstance(v, str):
+                next_data[k] = next_data[k] + v
+            elif k in next_data and isinstance(next_data[k], list) and isinstance(v, list):
+                next_data[k] = [*next_data[k], *v]
+            else:
+                next_data[k] = v
+
+    return CustomArtifactRecord(
+        artifact_id=payload.artifact_id,
+        artifact_type=payload.artifact_type or existing.artifact_type,
+        title=payload.title or existing.title,
+        data=next_data,
+        schema_version=payload.schema_version if payload.schema_version is not None else existing.schema_version,
+        metadata={**existing.metadata, **payload.metadata},
+    )
+
+
+class TurnFrameAccumulator:
+    """服务端 SSE v1 帧有状态归约器，与前端 `reduceTurnFrame` 对称产出 `TurnSnapshot`。"""
+
+    def __init__(self, *, run_id: str = "", conversation_uid: str = "", mode: str = "default") -> None:
+        self._last_seq = 0
+        self._run_id = run_id
+        self._conversation_uid = conversation_uid
+        self._mode = mode
+        self._status: TurnSnapshotStatus = "idle"
+        self._finish_reason: str | None = None
+        self._reason_detail: str | None = None
+        self._thinking_chunks: list[str] = []
+        self._thinking_elapsed_ms = 0
+        self._content_chunks: list[str] = []
+        self._clean_content: str | None = None
+        self._steps: dict[str, SnapshotStepRecord] = {}
+        self._step_order: list[str] = []
+        self._charts: dict[str, dict[str, Any]] = {}
+        self._custom_artifacts: dict[str, CustomArtifactRecord] = {}
+        self._tables: dict[str, dict[str, Any]] = {}
+        self._citations: list[dict[str, Any]] = []
+        self._sql_trace: dict[str, Any] | None = None
+        self._evidence_meta: dict[str, Any] = {}
+        self._context_compacted: dict[str, Any] | None = None
+        self._pending_hitl: HitlRequestPayload | None = None
+        self._tasks: dict[str, AsyncTaskRecord] = {}
+        self._usage: dict[str, Any] = {}
+        self._telemetry: dict[str, Any] | None = None
+        self._total_ms: int | None = None
+        self._total_steps: int | None = None
+        self._error: dict[str, Any] | None = None
+
+    @property
+    def last_seq(self) -> int:
+        return self._last_seq
+
+    @property
+    def content_text(self) -> str:
+        return "".join(self._content_chunks)
+
+    @property
+    def thinking_text(self) -> str:
+        return "".join(self._thinking_chunks)
+
+    def _ensure_step(self, step_id: str, **defaults: Any) -> SnapshotStepRecord:
+        existing = self._steps.get(step_id)
+        if existing is None:
+            existing = SnapshotStepRecord(
+                step_id=step_id,
+                tool_name=str(defaults.get("tool_name") or step_id),
+                title=str(defaults.get("title") or step_id),
+                stage=defaults.get("stage"),
+                step_index=defaults.get("step_index"),
+                phase=defaults.get("phase"),
+                category=defaults.get("category"),
+                status=defaults.get("status", "running"),
+                args_summary=defaults.get("args_summary"),
+            )
+            self._steps[step_id] = existing
+            self._step_order.append(step_id)
+        return existing
+
+    def apply(self, frame: SseEventFrame) -> None:
+        """按严格单调 seq 幂等消费一条强类型 SSE v1 事件帧。"""
+        if frame.seq <= self._last_seq and self._last_seq > 0:
+            return
+        self._last_seq = frame.seq
+        p = frame.payload
+
+        if isinstance(p, RunStartedPayload):
+            self._run_id = p.run_id
+            self._conversation_uid = p.conversation_uid
+            self._mode = p.mode
+            self._status = "streaming"
+            self._error = None
+        elif isinstance(p, ThinkingDeltaPayload):
+            if self._status == "idle":
+                self._status = "streaming"
+            if p.delta:
+                self._thinking_chunks.append(p.delta)
+            if p.elapsed_ms is not None:
+                self._thinking_elapsed_ms = p.elapsed_ms
+        elif isinstance(p, ContentDeltaPayload):
+            if self._status == "idle":
+                self._status = "streaming"
+            self._content_chunks.append(p.delta)
+            self._clean_content = None
+        elif frame.event == "content_reset":
+            self._content_chunks.clear()
+            self._clean_content = ""
+        elif isinstance(p, ContextCompactedPayload):
+            self._context_compacted = {
+                "beforeTokens": p.before_tokens,
+                "afterTokens": p.after_tokens,
+                "keptMessages": p.kept_messages,
+            }
+        elif isinstance(p, StepStartPayload):
+            if p.step_id in self._steps:
+                cur = self._steps[p.step_id]
+                self._steps[p.step_id] = cur.model_copy(
+                    update={
+                        "tool_name": p.tool_name,
+                        "title": p.title,
+                        "stage": p.stage,
+                        "step_index": p.step_index,
+                        "phase": p.phase,
+                        "category": p.category,
+                        "args_summary": p.args_summary,
+                        "status": "running",
+                    }
+                )
+            else:
+                self._ensure_step(
+                    p.step_id,
+                    tool_name=p.tool_name,
+                    title=p.title,
+                    stage=p.stage,
+                    step_index=p.step_index,
+                    phase=p.phase,
+                    category=p.category,
+                    status="running",
+                    args_summary=p.args_summary,
+                )
+        elif isinstance(p, StepRetryPayload):
+            step = self._ensure_step(p.step_id, status="running")
+            retries = list(step.retries)
+            retries.append(
+                SnapshotStepRetryRecord(
+                    attempt=p.attempt,
+                    max_attempts=p.max_attempts,
+                    reason_code=p.reason_code,
+                    reason_text=p.reason_text,
+                    fix_hint=p.fix_hint,
+                )
+            )
+            self._steps[p.step_id] = step.model_copy(update={"retries": retries})
+        elif isinstance(p, StepEndPayload):
+            step = self._ensure_step(p.step_id, status=p.status)
+            self._steps[p.step_id] = step.model_copy(
+                update={
+                    "status": p.status,
+                    "latency_ms": p.latency_ms,
+                    "ok": p.ok if p.ok is not None else (p.status in {"ok", "cached"}),
+                    "result_summary": p.result_summary if p.result_summary is not None else step.result_summary,
+                    "masked": p.masked or step.masked,
+                    "summary": p.summary if p.summary is not None else step.summary,
+                    "error_code": p.error_code,
+                }
+            )
+        elif isinstance(p, SubagentStepPayload):
+            step = self._ensure_step(p.parent_step_id, tool_name="subagent", title=p.subagent_title, status="running")
+            sub_item = SnapshotSubagentStepRecord(
+                step_id=p.step_id,
+                subagent_id=p.subagent_id,
+                subagent_title=p.subagent_title,
+                title=p.title,
+                status=p.status,
+                summary=p.summary,
+            )
+            subs = list(step.subagent_steps)
+            replaced = False
+            for idx, cur_sub in enumerate(subs):
+                if cur_sub.step_id == p.step_id:
+                    subs[idx] = sub_item
+                    replaced = True
+                    break
+            if not replaced:
+                subs.append(sub_item)
+            self._steps[p.parent_step_id] = step.model_copy(update={"subagent_steps": subs})
+        elif isinstance(p, ChartArtifactPayload):
+            self._charts[p.chart_id] = p.model_dump(by_alias=True, exclude={"seq"})
+        elif isinstance(p, CustomArtifactPayload):
+            prev_art = self._custom_artifacts.get(p.artifact_id)
+            self._custom_artifacts[p.artifact_id] = _merge_custom_artifact(prev_art, p)
+        elif isinstance(p, EvidenceTablePayload):
+            self._tables[p.table_id] = p.model_dump(by_alias=True, exclude={"seq"})
+        elif isinstance(p, EvidenceMetaPayload):
+            if p.citations:
+                self._citations = list(p.citations)
+            if p.sql_trace is not None:
+                self._sql_trace = dict(p.sql_trace)
+            if p.metadata:
+                self._evidence_meta.update(p.metadata)
+        elif isinstance(p, HitlRequestEventPayload):
+            self._status = "awaiting_hitl"
+            self._pending_hitl = HitlRequestPayload(
+                request_id=p.request_id,
+                kind=p.kind,
+                prompt=p.prompt,
+                entity_type=p.entity_type,
+                options=list(p.options),
+                multi_select=p.multi_select,
+                fields=list(p.fields),
+                initial_values=dict(p.initial_values),
+                submit_label=p.submit_label,
+                metadata=dict(p.metadata),
+            )
+        elif isinstance(p, AsyncTaskCreatedPayload):
+            self._tasks[p.task_uid] = merge_task_record(
+                self._tasks.get(p.task_uid),
+                {
+                    "taskUid": p.task_uid,
+                    "taskType": p.task_type,
+                    "title": p.title,
+                    "status": p.status,
+                    "conversationUid": self._conversation_uid or None,
+                    "summaryPayload": dict(p.summary_payload),
+                },
+            )
+        elif isinstance(p, AsyncTaskUpdatedPayload):
+            patch: dict[str, Any] = {
+                "taskUid": p.task_uid,
+                "status": p.status,
+                "stage": p.stage,
+                "conversationUid": self._conversation_uid or None,
+                "artifact": p.artifact,
+                "errorMessage": p.error_message,
+            }
+            if p.progress_pct is not None:
+                patch["progressPct"] = p.progress_pct
+            self._tasks[p.task_uid] = merge_task_record(self._tasks.get(p.task_uid), patch)
+        elif isinstance(p, DonePayload):
+            self._finish_reason = p.finish_reason
+            self._reason_detail = p.reason_detail
+            self._usage = dict(p.usage) if isinstance(p.usage, Mapping) else {}
+            self._telemetry = dict(p.telemetry) if isinstance(p.telemetry, Mapping) else self._telemetry
+            self._total_ms = p.total_ms if p.total_ms is not None else self._total_ms
+            self._total_steps = p.total_steps if p.total_steps is not None else self._total_steps
+            if p.finish_reason == "cancelled":
+                self._status = "cancelled"
+            elif p.finish_reason in {"hitl_paused", "disambiguation_required"}:
+                self._status = "awaiting_hitl"
+            elif p.finish_reason == "refused":
+                self._status = "refused"
+            else:
+                self._status = "completed"
+            self._clean_content = self._compute_clean_content()
+        elif isinstance(p, ErrorPayload):
+            self._status = "error"
+            self._error = {
+                "errorCode": p.error_code,
+                "message": p.message,
+                "retryable": p.retryable,
+            }
+
+    def _compute_clean_content(self) -> str:
+        raw = self.content_text
+        cleaned = strip_dangling_chart_placeholders(raw, self._charts.keys())
+        valid_art_keys: set[str] = set()
+        for aid, rec in self._custom_artifacts.items():
+            valid_art_keys.add(aid)
+            valid_art_keys.add(f"{rec.artifact_type}:{aid}")
+        return strip_dangling_artifact_placeholders(cleaned, valid_art_keys)
+
+    def to_snapshot(self) -> TurnSnapshot:
+        """导出与前端 TurnViewState 同构的持久化快照对象。"""
+        raw_content = self.content_text
+        clean = self._clean_content if self._clean_content is not None else self._compute_clean_content()
+        return TurnSnapshot(
+            run_id=self._run_id,
+            conversation_uid=self._conversation_uid,
+            mode=self._mode,
+            status=self._status if self._status != "idle" else "completed",
+            finish_reason=self._finish_reason,
+            reason_detail=self._reason_detail,
+            thinking_text=self.thinking_text,
+            thinking_elapsed_ms=self._thinking_elapsed_ms,
+            content=raw_content,
+            clean_content=clean,
+            steps=[self._steps[sid] for sid in self._step_order],
+            charts=list(self._charts.values()),
+            custom_artifacts=list(self._custom_artifacts.values()),
+            evidence_tables=list(self._tables.values()),
+            citations=list(self._citations),
+            sql_trace=dict(self._sql_trace) if self._sql_trace is not None else None,
+            evidence_meta=dict(self._evidence_meta),
+            context_compacted=dict(self._context_compacted) if self._context_compacted is not None else None,
+            pending_hitl=self._pending_hitl,
+            tasks=list(self._tasks.values()),
+            usage=dict(self._usage),
+            telemetry=dict(self._telemetry) if self._telemetry is not None else None,
+            total_ms=self._total_ms,
+            total_steps=self._total_steps,
+            error=dict(self._error) if self._error is not None else None,
+        )

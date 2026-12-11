@@ -19,8 +19,8 @@ from tidaltolabs.agent_protocol import (
 )
 
 
-def test_parse_all_17_valid_events() -> None:
-    """逐一验证 17 种标准 SSE v1 事件均可被正确解析与往返序列化。"""
+def test_parse_all_18_valid_events() -> None:
+    """逐一验证 18 种标准 SSE v1 事件均可被正确解析与往返序列化。"""
     samples: list[tuple[str, dict[str, object]]] = [
         ("run_started", {"seq": 1, "runId": "r1", "conversationUid": "c1", "mode": "default"}),
         ("thinking_delta", {"seq": 2, "delta": "思考中...", "elapsedMs": 120, "done": False}),
@@ -58,9 +58,21 @@ def test_parse_all_17_valid_events() -> None:
         ),
         ("chart", {"seq": 10, "chartId": "ch_1", "chartType": "bar", "title": "柱图", "option": {}}),
         (
-            "evidence_table",
+            "custom_artifact",
             {
                 "seq": 11,
+                "artifactId": "art_canvas_1",
+                "artifactType": "canvas",
+                "title": "交互画布",
+                "mode": "replace",
+                "data": {"blocks": [{"kind": "kpi", "val": 99}]},
+                "schemaVersion": "1.0",
+            },
+        ),
+        (
+            "evidence_table",
+            {
+                "seq": 12,
                 "tableId": "t1",
                 "title": "明细",
                 "columns": ["A"],
@@ -72,21 +84,21 @@ def test_parse_all_17_valid_events() -> None:
         ),
         (
             "evidence_meta",
-            {"seq": 12, "citations": [{"label": "体检空间"}], "sqlTrace": {"datasource": "starrocks"}},
+            {"seq": 13, "citations": [{"label": "体检空间"}], "sqlTrace": {"datasource": "starrocks"}},
         ),
         (
             "hitl_request",
-            {"seq": 13, "requestId": "h1", "kind": "approval", "prompt": "确认执行吗", "options": []},
+            {"seq": 14, "requestId": "h1", "kind": "approval", "prompt": "确认执行吗", "options": []},
         ),
         (
             "async_task_created",
-            {"seq": 14, "taskUid": "tsk_1", "taskType": "deep_report", "title": "报告", "status": "queued"},
+            {"seq": 15, "taskUid": "tsk_1", "taskType": "deep_report", "title": "报告", "status": "queued"},
         ),
-        ("async_task_updated", {"seq": 15, "taskUid": "tsk_1", "status": "running", "progressPct": 50}),
-        ("done", {"seq": 16, "finishReason": "stop", "usage": {"totalTokens": 100}, "totalMs": 800, "totalSteps": 2}),
-        ("error", {"seq": 17, "errorCode": "LLM_TIMEOUT", "message": "超时", "retryable": True}),
+        ("async_task_updated", {"seq": 16, "taskUid": "tsk_1", "status": "running", "progressPct": 50}),
+        ("done", {"seq": 17, "finishReason": "stop", "usage": {"totalTokens": 100}, "totalMs": 800, "totalSteps": 2}),
+        ("error", {"seq": 18, "errorCode": "LLM_TIMEOUT", "message": "超时", "retryable": True}),
     ]
-    assert len(ALLOWED_EVENTS) == 17
+    assert len(ALLOWED_EVENTS) == 18
     assert {name for name, _ in samples} == ALLOWED_EVENTS
 
     for name, payload in samples:

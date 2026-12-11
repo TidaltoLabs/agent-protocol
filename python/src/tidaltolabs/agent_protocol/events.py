@@ -12,6 +12,7 @@ from pydantic.alias_generators import to_camel
 from tidaltolabs.agent_protocol.errors import ProtocolValidationError
 from tidaltolabs.agent_protocol.tasks import (
     ArtifactRef,
+    HitlFormField,
     HitlKind,
     HitlOption,
     TaskStatus,
@@ -29,6 +30,7 @@ SseEventType = Literal[
     "step_end",
     "subagent_step",
     "chart",
+    "custom_artifact",
     "evidence_table",
     "evidence_meta",
     "hitl_request",
@@ -49,6 +51,7 @@ ALLOWED_EVENTS: frozenset[str] = frozenset({
     "step_end",
     "subagent_step",
     "chart",
+    "custom_artifact",
     "evidence_table",
     "evidence_meta",
     "hitl_request",
@@ -176,6 +179,18 @@ class ChartArtifactPayload(_SsePayloadBase):
     diagram_code: str | None = None
 
 
+class CustomArtifactPayload(_SsePayloadBase):
+    """开放自定义交付物负载（Canvas、Code Diff、导图或结构化表单预览，支持 replace/merge/append）。"""
+
+    artifact_id: str = Field(min_length=1)
+    artifact_type: str = Field(min_length=1)
+    title: str = ""
+    mode: Literal["replace", "merge", "append"] = "replace"
+    data: dict[str, Any] = Field(default_factory=dict)
+    schema_version: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class EvidenceTablePayload(_SsePayloadBase):
     """结构化明细表格证据负载（单帧单表，支持 scopeCode/scopeName 通用域标识与旧别名兼容）。"""
 
@@ -232,13 +247,17 @@ class EvidenceMetaPayload(_SsePayloadBase):
 
 
 class HitlRequestEventPayload(_SsePayloadBase):
-    """人机协同暂停卡事件负载。"""
+    """人机协同暂停卡事件负载（支持单选消歧、多选与结构化动态表单）。"""
 
     request_id: str
     kind: HitlKind
     prompt: str
     entity_type: str | None = None
     options: list[HitlOption] = Field(default_factory=list)
+    multi_select: bool = False
+    fields: list[HitlFormField] = Field(default_factory=list)
+    initial_values: dict[str, Any] = Field(default_factory=dict)
+    submit_label: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")
@@ -307,6 +326,7 @@ SseEventPayload = (
     | StepEndPayload
     | SubagentStepPayload
     | ChartArtifactPayload
+    | CustomArtifactPayload
     | EvidenceTablePayload
     | EvidenceMetaPayload
     | HitlRequestEventPayload
@@ -327,6 +347,7 @@ _PAYLOAD_MODELS: dict[str, type[_SsePayloadBase]] = {
     "step_end": StepEndPayload,
     "subagent_step": SubagentStepPayload,
     "chart": ChartArtifactPayload,
+    "custom_artifact": CustomArtifactPayload,
     "evidence_table": EvidenceTablePayload,
     "evidence_meta": EvidenceMetaPayload,
     "hitl_request": HitlRequestEventPayload,

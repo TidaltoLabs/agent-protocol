@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## [0.4.0] - 2026-12-11
+
+### 新增与改进
+- **第 18 类标准 SSE v1 事件 `custom_artifact` 与内联锚点**：支持向前端推送任意开放式交互交付物（Canvas、Code Diff、导图、表单预览等），支持 `replace` / `merge` / `append` 三种增量更新模式，并双端新增 `extract_artifact_placeholders` / `strip_dangling_artifact_placeholders`；
+- **流式↔历史落库同构快照 `TurnSnapshot` 与 Python `TurnFrameAccumulator`**：单轮完整状态（思考耗时、步骤树与重试、子代理步骤、图表、自定义交付物、证据表、挂起 HITL、Token 与遥测）可在服务端无损落库并在前端一键水合回放；
+- **结构化动态表单与多选 HITL**：`HitlRequestPayload` 与 `HitlRequestEventPayload` 新增 `fields`（`HitlFormField`）、`multiSelect`、`initialValues` 与 `submitLabel`；
+- **标准化可观测审计契约**：双端新增 `TurnAuditRecord` 与 `ToolAuditRecord`，统一约束单轮决策遥测、TTFT、缓存命中率、工具/Subagent 调用链与越权脱敏审计结构。
+
 ## [0.3.0] - 2026-12-11
 
 ### 新增与改进

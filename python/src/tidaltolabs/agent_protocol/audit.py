@@ -1,0 +1,78 @@
+"""Agent Loop 标准化可观测审计契约（单轮决策遥测与工具/越权调用审计）。"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import Field
+
+from tidaltolabs.agent_protocol.messages import ProtocolModel
+
+TurnAuditStatus = Literal["succeeded", "failed", "cancelled", "hitl_paused"]
+ToolAuditStatus = Literal["ok", "warn", "error", "cached", "blocked"]
+
+
+class TurnAuditRecord(ProtocolModel):
+    """单轮对话与 System 0/1/2 决策控制面遥测审计记录。"""
+
+    run_id: str
+    conversation_uid: str
+    user_id: str
+    principal: str | None = None
+    mode: str = "default"
+    status: TurnAuditStatus = "succeeded"
+    finish_reason: str | None = None
+    reason_detail: str | None = None
+    total_steps: int = 0
+    tool_call_count: int = 0
+    subagent_count: int = 0
+    latency_ms: int = 0
+    ttft_ms: int | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cached_tokens: int = 0
+    model_slot: str | None = None
+    provider_id: str | None = None
+    system1_ready: bool = False
+    guard_verdict: str | None = None
+    guard_source: str | None = None
+    guard_latency_ms: int = 0
+    fast_lane_route: str | None = None
+    compacted_layers: list[str] = Field(default_factory=list)
+    tripped_scopes: list[str] = Field(default_factory=list)
+    error_code: str | None = None
+    error_message: str | None = None
+    telemetry: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+class ToolAuditRecord(ProtocolModel):
+    """主循环及 Subagent 工具调用、越权拦截与脱敏观测审计记录。"""
+
+    audit_uid: str
+    run_id: str
+    conversation_uid: str
+    message_uid: str | None = None
+    user_id: str
+    mode: str = "default"
+    step_id: str = ""
+    parent_step_id: str | None = None
+    subagent_id: str | None = None
+    phase: str = ""
+    tool_name: str
+    pack: str = "core"
+    risk_level: str = "read"
+    status: ToolAuditStatus = "ok"
+    ok: bool = True
+    masked: bool = False
+    guard_passed: bool | None = None
+    retry_count: int = 0
+    latency_ms: int = 0
+    error_code: str | None = None
+    reject_reason: str | None = None
+    args_summary: dict[str, Any] = Field(default_factory=dict)
+    result_summary: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None

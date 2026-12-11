@@ -8,13 +8,14 @@ import {
   mergeTaskRecord,
   normalizeTaskStatus,
   parseSseFrame,
+  type CustomArtifactPayload,
   type DonePayload,
   type EvidenceTablePayload,
   type HitlRequestEventPayload
 } from "../src/index.js";
 
 describe("SSE v1 帧解析与序列化", () => {
-  it("应正确序列化与解析全部 17 种合法事件", () => {
+  it("应正确序列化与解析全部 18 种合法事件", () => {
     const samples: Array<[typeof ALLOWED_EVENTS[number], Record<string, unknown>]> = [
       ["run_started", { seq: 1, runId: "r1", conversationUid: "c1", mode: "default" }],
       ["thinking_delta", { seq: 2, delta: "思考中", elapsedMs: 120, done: false }],
@@ -37,16 +38,28 @@ describe("SSE v1 帧解析与序列化", () => {
       ["step_end", { seq: 8, stepId: "s1", status: "ok", latencyMs: 12, ok: true, masked: false }],
       ["subagent_step", { seq: 9, parentStepId: "s2", subagentId: "sub1", subagentTitle: "子任务", stepId: "ss1", status: "ok", title: "步骤" }],
       ["chart", { seq: 10, chartId: "ch_1", chartType: "bar", title: "柱图", option: {} }],
-      ["evidence_table", { seq: 11, tableId: "t1", title: "表", columns: ["A"], rows: [{ A: 1 }], totalRows: 1 }],
-      ["evidence_meta", { seq: 12, citations: [{ label: "体检空间" }], sqlTrace: { datasource: "starrocks" } }],
-      ["hitl_request", { seq: 13, requestId: "h1", kind: "approval", prompt: "确认？", options: [] }],
-      ["async_task_created", { seq: 14, taskUid: "tsk_1", taskType: "deep_report", title: "报告", status: "queued" }],
-      ["async_task_updated", { seq: 15, taskUid: "tsk_1", status: "running", progressPct: 50 }],
-      ["done", { seq: 16, finishReason: "stop", usage: {}, totalMs: 800, totalSteps: 2 }],
-      ["error", { seq: 17, errorCode: "TIMEOUT", message: "超时", retryable: true }]
+      [
+        "custom_artifact",
+        {
+          seq: 11,
+          artifactId: "art_canvas_1",
+          artifactType: "canvas",
+          title: "交互画布",
+          mode: "replace",
+          data: { blocks: [{ kind: "kpi", val: 99 }] },
+          schemaVersion: "1.0"
+        }
+      ],
+      ["evidence_table", { seq: 12, tableId: "t1", title: "表", columns: ["A"], rows: [{ A: 1 }], totalRows: 1 }],
+      ["evidence_meta", { seq: 13, citations: [{ label: "体检空间" }], sqlTrace: { datasource: "starrocks" } }],
+      ["hitl_request", { seq: 14, requestId: "h1", kind: "approval", prompt: "确认？", options: [] }],
+      ["async_task_created", { seq: 15, taskUid: "tsk_1", taskType: "deep_report", title: "报告", status: "queued" }],
+      ["async_task_updated", { seq: 16, taskUid: "tsk_1", status: "running", progressPct: 50 }],
+      ["done", { seq: 17, finishReason: "stop", usage: {}, totalMs: 800, totalSteps: 2 }],
+      ["error", { seq: 18, errorCode: "TIMEOUT", message: "超时", retryable: true }]
     ];
 
-    expect(ALLOWED_EVENTS).toHaveLength(17);
+    expect(ALLOWED_EVENTS).toHaveLength(18);
     expect(samples).toHaveLength(ALLOWED_EVENTS.length);
     for (const [ev, payload] of samples) {
       const raw = formatSseFrame(ev, payload as { seq: number });
@@ -171,5 +184,37 @@ describe("SSE v1 帧解析与序列化", () => {
     expect(() =>
       parseSseFrame('event: done\ndata: {"seq":4,"finishReason":"bogus","usage":{}}\n\n')
     ).toThrow(ProtocolValidationError);
+
+    // 4. 0.4.0 custom_artifact 与 hitl form/multiSelect 校验
+    const customEv = parseSseFrame(
+      formatSseFrame("custom_artifact", {
+        seq: 5,
+        artifactId: "doc_1",
+        artifactType: "canvas",
+        title: "文档画布",
+        mode: "merge",
+        data: { title: "新标题" }
+      } as CustomArtifactPayload)
+    );
+    expect((customEv.payload as CustomArtifactPayload).mode).toBe("merge");
+
+    expect(() =>
+      parseSseFrame('event: custom_artifact\ndata: {"seq":6,"artifactId":"d","artifactType":"canvas","mode":"bad"}\n\n')
+    ).toThrow(ProtocolValidationError);
+
+    const formHitl = parseSseFrame(
+      formatSseFrame("hitl_request", {
+        seq: 7,
+        requestId: "req_f",
+        kind: "form",
+        prompt: "填写参数",
+        options: [],
+        multiSelect: true,
+        fields: [{ name: "scope", label: "范围", fieldType: "select", required: true }],
+        initialValues: { scope: "all" }
+      } as HitlRequestEventPayload)
+    );
+    expect((formHitl.payload as HitlRequestEventPayload).multiSelect).toBe(true);
+    expect((formHitl.payload as HitlRequestEventPayload).fields).toHaveLength(1);
   });
 });
