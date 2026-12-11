@@ -6,11 +6,15 @@ export const ALLOWED_EVENTS = [
   "run_started",
   "thinking_delta",
   "content_delta",
+  "content_reset",
+  "context_compacted",
   "step_start",
+  "step_retry",
   "step_end",
   "subagent_step",
   "chart",
   "evidence_table",
+  "evidence_meta",
   "hitl_request",
   "async_task_created",
   "async_task_updated",
@@ -37,10 +41,22 @@ export interface RunStartedPayload extends SsePayloadBase {
 export interface ThinkingDeltaPayload extends SsePayloadBase {
   delta: string;
   stepId?: string | null;
+  elapsedMs?: number | null;
+  done?: boolean;
 }
 
 export interface ContentDeltaPayload extends SsePayloadBase {
   delta: string;
+}
+
+export interface ContentResetPayload extends SsePayloadBase {
+  reason?: string | null;
+}
+
+export interface ContextCompactedPayload extends SsePayloadBase {
+  beforeTokens: number;
+  afterTokens: number;
+  keptMessages?: number;
 }
 
 export interface StepStartPayload extends SsePayloadBase {
@@ -48,14 +64,38 @@ export interface StepStartPayload extends SsePayloadBase {
   toolName: string;
   title: string;
   stage?: string | null;
+  stepIndex?: number | null;
+  phase?: string | null;
+  category?: string | null;
+  toolCallId?: string | null;
+  argsSummary?: Record<string, unknown> | null;
+  parentStepId?: string | null;
+  subagentId?: string | null;
+  subagentTitle?: string | null;
+}
+
+export interface StepRetryPayload extends SsePayloadBase {
+  stepId: string;
+  attempt: number;
+  maxAttempts: number;
+  reasonCode: string;
+  reasonText?: string;
+  fixHint?: string;
 }
 
 export interface StepEndPayload extends SsePayloadBase {
   stepId: string;
-  status: "ok" | "error" | "cached" | "blocked";
+  status: "ok" | "error" | "cached" | "blocked" | "warn";
   latencyMs: number;
   summary?: string | null;
   errorCode?: string | null;
+  ok?: boolean | null;
+  toolCallId?: string | null;
+  resultSummary?: Record<string, unknown> | null;
+  masked?: boolean;
+  parentStepId?: string | null;
+  subagentId?: string | null;
+  subagentTitle?: string | null;
 }
 
 export interface SubagentStepPayload extends SsePayloadBase {
@@ -80,10 +120,20 @@ export interface EvidenceTablePayload extends SsePayloadBase {
   tableId: string;
   title: string;
   columns: string[];
-  rows: unknown[][];
+  rows: Array<Record<string, unknown> | unknown[]>;
   totalRows: number;
   truncated?: boolean;
   exportTicket?: string | null;
+  spaceCode?: string | null;
+  spaceName?: string | null;
+  maskedColumns?: string[];
+  tables?: Array<Record<string, unknown>> | null;
+}
+
+export interface EvidenceMetaPayload extends SsePayloadBase {
+  citations?: Array<Record<string, unknown>>;
+  sqlTrace?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown>;
 }
 
 export interface HitlRequestEventPayload extends SsePayloadBase {
@@ -112,9 +162,12 @@ export interface AsyncTaskUpdatedPayload extends SsePayloadBase {
 }
 
 export interface DonePayload extends SsePayloadBase {
-  finishReason: "stop" | "max_steps" | "cancelled" | "hitl_paused" | "refused";
+  finishReason: "stop" | "max_steps" | "cancelled" | "hitl_paused" | "refused" | "disambiguation_required";
   usage: Record<string, unknown>;
   telemetry?: Record<string, unknown> | null;
+  totalMs?: number | null;
+  totalSteps?: number | null;
+  auditId?: number | null;
 }
 
 export interface ErrorPayload extends SsePayloadBase {
@@ -127,11 +180,15 @@ export type SseEventPayload =
   | RunStartedPayload
   | ThinkingDeltaPayload
   | ContentDeltaPayload
+  | ContentResetPayload
+  | ContextCompactedPayload
   | StepStartPayload
+  | StepRetryPayload
   | StepEndPayload
   | SubagentStepPayload
   | ChartArtifactPayload
   | EvidenceTablePayload
+  | EvidenceMetaPayload
   | HitlRequestEventPayload
   | AsyncTaskCreatedPayload
   | AsyncTaskUpdatedPayload

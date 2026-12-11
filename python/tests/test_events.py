@@ -16,18 +16,35 @@ from tidaltolabs.agent_protocol import (
 )
 
 
-def test_parse_all_13_valid_events() -> None:
-    """逐一验证 13 种标准 SSE v1 事件均可被正确解析与往返序列化。"""
+def test_parse_all_17_valid_events() -> None:
+    """逐一验证 17 种标准 SSE v1 事件均可被正确解析与往返序列化。"""
     samples: list[tuple[str, dict[str, object]]] = [
         ("run_started", {"seq": 1, "runId": "r1", "conversationUid": "c1", "mode": "default"}),
-        ("thinking_delta", {"seq": 2, "delta": "思考中..."}),
+        ("thinking_delta", {"seq": 2, "delta": "思考中...", "elapsedMs": 120, "done": False}),
         ("content_delta", {"seq": 3, "delta": "正文片段"}),
-        ("step_start", {"seq": 4, "stepId": "s1", "toolName": "search", "title": "检索"}),
-        ("step_end", {"seq": 5, "stepId": "s1", "status": "ok", "latencyMs": 32}),
+        ("content_reset", {"seq": 4, "reason": "exit_gate_rewrite"}),
+        ("context_compacted", {"seq": 5, "beforeTokens": 9000, "afterTokens": 3200, "keptMessages": 8}),
+        (
+            "step_start",
+            {"seq": 6, "stepId": "s1", "toolName": "search", "title": "检索", "stepIndex": 1, "phase": "discover"},
+        ),
+        (
+            "step_retry",
+            {
+                "seq": 7,
+                "stepId": "s1",
+                "attempt": 1,
+                "maxAttempts": 3,
+                "reasonCode": "SQL_GUARD",
+                "reasonText": "需要限定过滤条件",
+                "fixHint": "补充 LIMIT 或时间窗",
+            },
+        ),
+        ("step_end", {"seq": 8, "stepId": "s1", "status": "ok", "latencyMs": 32, "ok": True, "masked": False}),
         (
             "subagent_step",
             {
-                "seq": 6,
+                "seq": 9,
                 "parentStepId": "s2",
                 "subagentId": "sub_1",
                 "subagentTitle": "子调研",
@@ -36,23 +53,37 @@ def test_parse_all_13_valid_events() -> None:
                 "title": "读取明细",
             },
         ),
-        ("chart", {"seq": 7, "chartId": "ch_1", "chartType": "bar", "title": "柱图", "option": {}}),
+        ("chart", {"seq": 10, "chartId": "ch_1", "chartType": "bar", "title": "柱图", "option": {}}),
         (
             "evidence_table",
-            {"seq": 8, "tableId": "t1", "title": "明细", "columns": ["A"], "rows": [[1]], "totalRows": 1},
+            {
+                "seq": 11,
+                "tableId": "t1",
+                "title": "明细",
+                "columns": ["A"],
+                "rows": [{"A": 1}],
+                "totalRows": 1,
+                "spaceCode": "org.exam",
+                "maskedColumns": ["id_no"],
+            },
+        ),
+        (
+            "evidence_meta",
+            {"seq": 12, "citations": [{"label": "体检空间"}], "sqlTrace": {"datasource": "starrocks"}},
         ),
         (
             "hitl_request",
-            {"seq": 9, "requestId": "h1", "kind": "approval", "prompt": "确认执行吗", "options": []},
+            {"seq": 13, "requestId": "h1", "kind": "approval", "prompt": "确认执行吗", "options": []},
         ),
         (
             "async_task_created",
-            {"seq": 10, "taskUid": "tsk_1", "taskType": "deep_report", "title": "报告", "status": "queued"},
+            {"seq": 14, "taskUid": "tsk_1", "taskType": "deep_report", "title": "报告", "status": "queued"},
         ),
-        ("async_task_updated", {"seq": 11, "taskUid": "tsk_1", "status": "running", "progressPct": 50}),
-        ("done", {"seq": 12, "finishReason": "stop", "usage": {"totalTokens": 100}}),
-        ("error", {"seq": 13, "errorCode": "LLM_TIMEOUT", "message": "超时", "retryable": True}),
+        ("async_task_updated", {"seq": 15, "taskUid": "tsk_1", "status": "running", "progressPct": 50}),
+        ("done", {"seq": 16, "finishReason": "stop", "usage": {"totalTokens": 100}, "totalMs": 800, "totalSteps": 2}),
+        ("error", {"seq": 17, "errorCode": "LLM_TIMEOUT", "message": "超时", "retryable": True}),
     ]
+    assert len(ALLOWED_EVENTS) == 17
     assert {name for name, _ in samples} == ALLOWED_EVENTS
 
     for name, payload in samples:

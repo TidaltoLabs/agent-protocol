@@ -1,6 +1,6 @@
 {
   "name": "@tidaltolabs/agent-protocol",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TidaltoLabs Agent Kit 跨语言同源 SSE v1 事件帧、Canonical 消息与任务契约（TypeScript）",
   "license": "Apache-2.0",
   "author": "TidaltoLabs",

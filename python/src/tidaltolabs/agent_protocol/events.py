@@ -15,11 +15,15 @@ SseEventType = Literal[
     "run_started",
     "thinking_delta",
     "content_delta",
+    "content_reset",
+    "context_compacted",
     "step_start",
+    "step_retry",
     "step_end",
     "subagent_step",
     "chart",
     "evidence_table",
+    "evidence_meta",
     "hitl_request",
     "async_task_created",
     "async_task_updated",
@@ -31,11 +35,15 @@ ALLOWED_EVENTS: frozenset[str] = frozenset({
     "run_started",
     "thinking_delta",
     "content_delta",
+    "content_reset",
+    "context_compacted",
     "step_start",
+    "step_retry",
     "step_end",
     "subagent_step",
     "chart",
     "evidence_table",
+    "evidence_meta",
     "hitl_request",
     "async_task_created",
     "async_task_updated",
@@ -70,12 +78,28 @@ class ThinkingDeltaPayload(_SsePayloadBase):
 
     delta: str
     step_id: str | None = None
+    elapsed_ms: int | None = None
+    done: bool = False
 
 
 class ContentDeltaPayload(_SsePayloadBase):
     """回答正文增量流负载。"""
 
     delta: str
+
+
+class ContentResetPayload(_SsePayloadBase):
+    """正文流式缓冲重置负载（用于出口改写或独白回滚时清空前端已累积增量）。"""
+
+    reason: str | None = None
+
+
+class ContextCompactedPayload(_SsePayloadBase):
+    """长对话上下文微压缩结果通知负载。"""
+
+    before_tokens: int = Field(ge=0)
+    after_tokens: int = Field(ge=0)
+    kept_messages: int = Field(default=0, ge=0)
 
 
 class StepStartPayload(_SsePayloadBase):
@@ -85,16 +109,42 @@ class StepStartPayload(_SsePayloadBase):
     tool_name: str
     title: str
     stage: str | None = None
+    step_index: int | None = None
+    phase: str | None = None
+    category: str | None = None
+    tool_call_id: str | None = None
+    args_summary: dict[str, Any] | None = None
+    parent_step_id: str | None = None
+    subagent_id: str | None = None
+    subagent_title: str | None = None
+
+
+class StepRetryPayload(_SsePayloadBase):
+    """步骤或规则护栏自愈重试通知负载。"""
+
+    step_id: str
+    attempt: int = Field(ge=1)
+    max_attempts: int = Field(ge=1)
+    reason_code: str
+    reason_text: str = ""
+    fix_hint: str = ""
 
 
 class StepEndPayload(_SsePayloadBase):
     """工具调用或前置阶段结束负载。"""
 
     step_id: str
-    status: Literal["ok", "error", "cached", "blocked"]
+    status: Literal["ok", "error", "cached", "blocked", "warn"]
     latency_ms: int = Field(ge=0)
     summary: str | None = None
     error_code: str | None = None
+    ok: bool | None = None
+    tool_call_id: str | None = None
+    result_summary: dict[str, Any] | None = None
+    masked: bool = False
+    parent_step_id: str | None = None
+    subagent_id: str | None = None
+    subagent_title: str | None = None
 
 
 class SubagentStepPayload(_SsePayloadBase):
@@ -125,10 +175,22 @@ class EvidenceTablePayload(_SsePayloadBase):
     table_id: str
     title: str
     columns: list[str]
-    rows: list[list[Any]]
+    rows: list[Any]
     total_rows: int = Field(ge=0)
     truncated: bool = False
     export_ticket: str | None = None
+    space_code: str | None = None
+    space_name: str | None = None
+    masked_columns: list[str] = Field(default_factory=list)
+    tables: list[dict[str, Any]] | None = None
+
+
+class EvidenceMetaPayload(_SsePayloadBase):
+    """引用来源、SQL 溯源等通用结构化元数据证据负载。"""
+
+    citations: list[dict[str, Any]] = Field(default_factory=list)
+    sql_trace: dict[str, Any] | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class HitlRequestEventPayload(_SsePayloadBase):
@@ -165,9 +227,19 @@ class AsyncTaskUpdatedPayload(_SsePayloadBase):
 class DonePayload(_SsePayloadBase):
     """回合结束终态负载。"""
 
-    finish_reason: Literal["stop", "max_steps", "cancelled", "hitl_paused", "refused"]
+    finish_reason: Literal[
+        "stop",
+        "max_steps",
+        "cancelled",
+        "hitl_paused",
+        "refused",
+        "disambiguation_required",
+    ]
     usage: dict[str, Any] = Field(default_factory=dict)
     telemetry: dict[str, Any] | None = None
+    total_ms: int | None = None
+    total_steps: int | None = None
+    audit_id: int | None = None
 
 
 class ErrorPayload(_SsePayloadBase):
@@ -182,11 +254,15 @@ SseEventPayload = (
     RunStartedPayload
     | ThinkingDeltaPayload
     | ContentDeltaPayload
+    | ContentResetPayload
+    | ContextCompactedPayload
     | StepStartPayload
+    | StepRetryPayload
     | StepEndPayload
     | SubagentStepPayload
     | ChartArtifactPayload
     | EvidenceTablePayload
+    | EvidenceMetaPayload
     | HitlRequestEventPayload
     | AsyncTaskCreatedPayload
     | AsyncTaskUpdatedPayload
@@ -198,11 +274,15 @@ _PAYLOAD_MODELS: dict[str, type[_SsePayloadBase]] = {
     "run_started": RunStartedPayload,
     "thinking_delta": ThinkingDeltaPayload,
     "content_delta": ContentDeltaPayload,
+    "content_reset": ContentResetPayload,
+    "context_compacted": ContextCompactedPayload,
     "step_start": StepStartPayload,
+    "step_retry": StepRetryPayload,
     "step_end": StepEndPayload,
     "subagent_step": SubagentStepPayload,
     "chart": ChartArtifactPayload,
     "evidence_table": EvidenceTablePayload,
+    "evidence_meta": EvidenceMetaPayload,
     "hitl_request": HitlRequestEventPayload,
     "async_task_created": AsyncTaskCreatedPayload,
     "async_task_updated": AsyncTaskUpdatedPayload,

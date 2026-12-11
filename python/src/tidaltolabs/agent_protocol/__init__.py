@@ -7,8 +7,11 @@ from tidaltolabs.agent_protocol.events import (
     AsyncTaskUpdatedPayload,
     ChartArtifactPayload,
     ContentDeltaPayload,
+    ContentResetPayload,
+    ContextCompactedPayload,
     DonePayload,
     ErrorPayload,
+    EvidenceMetaPayload,
     EvidenceTablePayload,
     HitlRequestEventPayload,
     RunStartedPayload,
@@ -16,6 +19,7 @@ from tidaltolabs.agent_protocol.events import (
     SseEventPayload,
     SseEventType,
     StepEndPayload,
+    StepRetryPayload,
     StepStartPayload,
     SubagentStepPayload,
     ThinkingDeltaPayload,
@@ -50,7 +54,7 @@ from tidaltolabs.agent_protocol.tasks import (
     TurnUsage,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
@@ -64,9 +68,12 @@ __all__ = [
     "ChartArtifactPayload",
     "ContentBlock",
     "ContentDeltaPayload",
+    "ContentResetPayload",
+    "ContextCompactedPayload",
     "DecisionTelemetry",
     "DonePayload",
     "ErrorPayload",
+    "EvidenceMetaPayload",
     "EvidenceTablePayload",
     "GuardSource",
     "HitlKind",
@@ -82,6 +89,7 @@ __all__ = [
     "SseEventPayload",
     "SseEventType",
     "StepEndPayload",
+    "StepRetryPayload",
     "StepStartPayload",
     "SubagentStepPayload",
     "TaskStatus",
