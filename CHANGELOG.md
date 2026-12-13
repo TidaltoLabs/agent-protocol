@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## [1.0.0-beta.4] - 2026-12-13
+
+### 新增与加固
+- **多轮 HITL 强制自定义输入契约（C17）**：Python 与 TypeScript 双端 `HitlRequestPayload` 新增 `allow_custom_input: bool = True` / `allowCustomInput`、`custom_input_label` / `customInputLabel` 与 `custom_input_placeholder` / `customInputPlaceholder`；`HitlFormField` 新增 `allow_custom: bool = False` / `allowCustom`；双端同步新增 `HitlAction = "confirm" | "revise" | "cancel"`；
+- **状态与任务终态加固**：`TaskStatus` 补充 `"expired"`，终态集合收敛 5 终态（`succeeded`/`failed`/`cancelled`/`interrupted`/`expired`）并强化终态单调保护；`SubagentStepPayload` 支持 `status="warn"`；双端新增同源 `normalize_guard_source()` / `normalizeGuardSource()`；
+- **快照累加器修复**：`TurnFrameAccumulator` 终态收敛残余 `running` 步骤、修复 `hitl_request` 与 `phase_changed` 竞态倒退，支持 `enforce_monotonic_seq=False` 宽松历史回放，重复 `step_start` 同步清零旧终态字段并保持 `latency_ms=0`。
+
 ## [1.0.0-beta.3] - 2026-12-13
 
 ### 发布与工程基线
