@@ -169,7 +169,7 @@ class SubagentStepPayload(_SsePayloadBase):
     subagent_id: str
     subagent_title: str
     step_id: str
-    status: Literal["running", "ok", "error", "cached", "blocked"]
+    status: Literal["running", "ok", "error", "cached", "blocked", "warn"]
     title: str
     summary: str | None = None
     tool_name: str | None = None
@@ -257,7 +257,7 @@ class EvidenceMetaPayload(_SsePayloadBase):
 
 
 class HitlRequestEventPayload(_SsePayloadBase):
-    """人机协同暂停卡事件负载（支持单选消歧、多选与结构化动态表单）。"""
+    """人机协同暂停卡事件负载（支持单选消歧、多选、结构化动态表单与自定义输入出口）。"""
 
     request_id: str
     kind: HitlKind
@@ -268,6 +268,9 @@ class HitlRequestEventPayload(_SsePayloadBase):
     fields: list[HitlFormField] = Field(default_factory=list)
     initial_values: dict[str, Any] = Field(default_factory=dict)
     submit_label: str | None = None
+    allow_custom_input: StrictBool = True
+    custom_input_label: str | None = None
+    custom_input_placeholder: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")

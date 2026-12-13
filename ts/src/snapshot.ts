@@ -34,7 +34,7 @@ export interface SnapshotSubagentStepRecord {
   subagentId: string;
   subagentTitle: string;
   title: string;
-  status: "running" | "ok" | "error" | "cached" | "blocked";
+  status: "running" | "ok" | "error" | "cached" | "blocked" | "warn";
   summary?: string | null;
   toolName?: string | null;
   latencyMs?: number | null;

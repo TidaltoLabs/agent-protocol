@@ -115,7 +115,7 @@ export interface SubagentStepPayload extends SsePayloadBase {
   subagentId: string;
   subagentTitle: string;
   stepId: string;
-  status: "running" | "ok" | "error" | "cached" | "blocked";
+  status: "running" | "ok" | "error" | "cached" | "blocked" | "warn";
   title: string;
   summary?: string | null;
   toolName?: string | null;
@@ -176,6 +176,9 @@ export interface HitlRequestEventPayload extends SsePayloadBase {
   fields?: HitlFormField[];
   initialValues?: Record<string, unknown>;
   submitLabel?: string | null;
+  allowCustomInput?: boolean;
+  customInputLabel?: string | null;
+  customInputPlaceholder?: string | null;
   metadata?: Record<string, unknown>;
 }
 
@@ -258,7 +261,7 @@ export interface SseEventFrame {
 }
 
 const STEP_END_STATUSES = new Set(["ok", "error", "cached", "blocked", "warn"]);
-const SUBAGENT_STEP_STATUSES = new Set(["running", "ok", "error", "cached", "blocked"]);
+const SUBAGENT_STEP_STATUSES = new Set(["running", "ok", "error", "cached", "blocked", "warn"]);
 const CUSTOM_ARTIFACT_MODES = new Set(["replace", "merge", "append"]);
 const HITL_KINDS = new Set(["clarification", "disambiguation", "approval", "form"]);
 const DONE_REASONS = new Set([
@@ -476,11 +479,69 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       if (rec.entityType === undefined && meta && typeof meta.entityType === "string") {
         rec.entityType = meta.entityType;
       }
-      if (rec.fields !== undefined && !Array.isArray(rec.fields)) {
-        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.fields 必须为数组");
+      if (rec.fields !== undefined) {
+        if (!Array.isArray(rec.fields)) {
+          throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.fields 必须为数组");
+        }
+        rec.fields = rec.fields.map((item) => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.fields 成员必须为对象");
+          }
+          const f = { ...(item as Record<string, unknown>) };
+          if (f.fieldType === undefined && f.field_type !== undefined) {
+            f.fieldType = f.field_type;
+            delete f.field_type;
+          }
+          if (f.defaultValue === undefined && f.default_value !== undefined) {
+            f.defaultValue = f.default_value;
+            delete f.default_value;
+          }
+          if (f.allowCustom === undefined && f.allow_custom !== undefined) {
+            f.allowCustom = f.allow_custom;
+            delete f.allow_custom;
+          }
+          if (f.allowCustom !== undefined && typeof f.allowCustom !== "boolean") {
+            throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.fields[].allowCustom 必须为布尔值");
+          }
+          return f;
+        });
       }
       if (rec.initialValues !== undefined) {
         assertPlainObject(rec.initialValues, "initialValues");
+      }
+      if (rec.allowCustomInput === undefined && rec.allow_custom_input !== undefined) {
+        rec.allowCustomInput = rec.allow_custom_input;
+        delete rec.allow_custom_input;
+      }
+      if (rec.allowCustomInput === undefined) {
+        rec.allowCustomInput = true;
+      } else if (typeof rec.allowCustomInput !== "boolean") {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.allowCustomInput 必须为布尔值");
+      }
+      if (rec.customInputLabel === undefined && rec.custom_input_label !== undefined) {
+        rec.customInputLabel = rec.custom_input_label;
+        delete rec.custom_input_label;
+      }
+      if (
+        rec.customInputLabel !== undefined &&
+        rec.customInputLabel !== null &&
+        typeof rec.customInputLabel !== "string"
+      ) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.customInputLabel 必须为字符串或 null");
+      }
+      if (rec.customInputPlaceholder === undefined && rec.custom_input_placeholder !== undefined) {
+        rec.customInputPlaceholder = rec.custom_input_placeholder;
+        delete rec.custom_input_placeholder;
+      }
+      if (
+        rec.customInputPlaceholder !== undefined &&
+        rec.customInputPlaceholder !== null &&
+        typeof rec.customInputPlaceholder !== "string"
+      ) {
+        throw new ProtocolValidationError(
+          "INVALID_JSON_PAYLOAD",
+          "hitl_request.customInputPlaceholder 必须为字符串或 null"
+        );
       }
       break;
     }

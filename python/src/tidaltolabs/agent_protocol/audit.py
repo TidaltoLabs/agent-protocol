@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from tidaltolabs.agent_protocol.messages import PersistedProtocolModel
 from tidaltolabs.agent_protocol.phases import TurnPhase
@@ -50,6 +50,16 @@ class TurnAuditRecord(PersistedProtocolModel):
     transition_count: int = Field(default=0, ge=0)
     telemetry: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
+
+    @field_validator("guard_source", mode="before")
+    @classmethod
+    def _coerce_empty_guard_source(cls, value: Any) -> Any:
+        """进入 Union 校验前将空串/空白统一折为 None，避免 Pydantic v2 Union 校验崩溃。"""
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 class ToolAuditRecord(PersistedProtocolModel):

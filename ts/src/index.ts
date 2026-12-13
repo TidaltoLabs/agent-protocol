@@ -69,12 +69,13 @@ export type {
   TurnSnapshot,
   TurnSnapshotStatus
 } from "./snapshot.js";
-export { mergeTaskRecord, normalizeTaskStatus } from "./tasks.js";
+export { mergeTaskRecord, normalizeGuardSource, normalizeTaskStatus } from "./tasks.js";
 export type {
   ArtifactRef,
   AsyncTaskRecord,
   DecisionTelemetry,
   GuardSource,
+  HitlAction,
   HitlFieldType,
   HitlFormField,
   HitlKind,

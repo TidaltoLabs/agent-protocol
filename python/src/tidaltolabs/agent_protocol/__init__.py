@@ -77,6 +77,7 @@ from tidaltolabs.agent_protocol.tasks import (
     AsyncTaskRecord,
     DecisionTelemetry,
     GuardSource,
+    HitlAction,
     HitlFieldType,
     HitlFormField,
     HitlKind,
@@ -85,6 +86,7 @@ from tidaltolabs.agent_protocol.tasks import (
     TaskStatus,
     TurnUsage,
     merge_task_record,
+    normalize_guard_source,
     normalize_task_status,
 )
 
@@ -114,6 +116,7 @@ __all__ = [
     "EvidenceMetaPayload",
     "EvidenceTablePayload",
     "GuardSource",
+    "HitlAction",
     "HitlFieldType",
     "HitlFormField",
     "HitlKind",
@@ -163,6 +166,7 @@ __all__ = [
     "is_allowed_transition",
     "is_turn_phase",
     "merge_task_record",
+    "normalize_guard_source",
     "normalize_task_status",
     "parse_sse_frame",
     "strip_dangling_artifact_placeholders",

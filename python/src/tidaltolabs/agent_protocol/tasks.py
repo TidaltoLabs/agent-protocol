@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, StrictBool, model_validator
 
 from tidaltolabs.agent_protocol.messages import PersistedProtocolModel, ProtocolModel
 
@@ -17,14 +17,52 @@ def normalize_task_status(value: Any) -> str:
     return "queued" if raw == "pending" else raw
 
 
+_GUARD_SOURCE_ALIASES: dict[str, Literal["rule", "decision_model", "llm_fallback", "fail_open"]] = {
+    "rule": "rule",
+    "rule_fast_allow": "rule",
+    "fast_path": "rule",
+    "safety_lexical": "rule",
+    "decision_model": "decision_model",
+    "d3": "decision_model",
+    "system1_d3": "decision_model",
+    "system1": "decision_model",
+    "llm_fallback": "llm_fallback",
+    "llm": "llm_fallback",
+    "safety_semantic": "llm_fallback",
+    "fail_open": "fail_open",
+}
+
+
+def normalize_guard_source(
+    value: Any,
+) -> Literal["rule", "decision_model", "llm_fallback", "fail_open"] | None:
+    """将历史/别名守卫来源归一化为标准 `GuardSource`，空值或未知值返回 None（与 TS 端严格对齐）。"""
+    if value is None:
+        return None
+    raw = str(value).strip().lower()
+    if not raw:
+        return None
+    return _GUARD_SOURCE_ALIASES.get(raw)
+
+
+def _validate_guard_source(value: Any) -> Any:
+    """Pydantic 内部前置校验器：命中已知别名时归一化，未知值保留原样交由 Literal 抛出清晰校验错误。"""
+    normalized = normalize_guard_source(value)
+    return normalized if normalized is not None else value
+
+
 TaskStatus = Annotated[
-    Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"],
+    Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted", "expired"],
     BeforeValidator(normalize_task_status),
 ]
 HitlKind = Literal["clarification", "disambiguation", "approval", "form"]
+HitlAction = Literal["confirm", "revise", "cancel"]
 HitlFieldType = Literal["text", "textarea", "number", "select", "multiselect", "boolean", "date"]
-GuardSource = Literal["rule", "decision_model", "llm_fallback", "fail_open"]
-_TERMINAL_TASK_STATUSES: frozenset[str] = frozenset({"succeeded", "failed", "cancelled"})
+GuardSource = Annotated[
+    Literal["rule", "decision_model", "llm_fallback", "fail_open"],
+    BeforeValidator(_validate_guard_source),
+]
+_TERMINAL_TASK_STATUSES: frozenset[str] = frozenset({"succeeded", "failed", "cancelled", "interrupted", "expired"})
 
 
 class TurnUsage(ProtocolModel):
@@ -87,6 +125,7 @@ class HitlFormField(PersistedProtocolModel):
     placeholder: str | None = None
     default_value: Any = None
     options: list[HitlOption] = Field(default_factory=list)
+    allow_custom: StrictBool = False
     description: str | None = None
 
 
@@ -125,7 +164,7 @@ def promote_hitl_fields(data: Any) -> Any:
 
 
 class HitlRequestPayload(PersistedProtocolModel):
-    """HITL 交互确认、实体消歧、多选或结构化动态表单请求载荷。"""
+    """HITL 交互确认、实体消歧、多选或结构化动态表单请求载荷（默认提供自定义输入出口防卡死）。"""
 
     request_id: str
     kind: HitlKind
@@ -136,6 +175,9 @@ class HitlRequestPayload(PersistedProtocolModel):
     fields: list[HitlFormField] = Field(default_factory=list)
     initial_values: dict[str, Any] = Field(default_factory=dict)
     submit_label: str | None = None
+    allow_custom_input: bool = True
+    custom_input_label: str | None = None
+    custom_input_placeholder: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")
@@ -155,8 +197,9 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
     incoming_status = (
         normalize_task_status(raw_status) if raw_status is not None else (prev.status if prev else "queued")
     )
+    # 终态单调保护：已进入终态后，任何异态（无论是迟到活跃态还是并发冲突终态）一律冻结保留原终态
     late_active_ignored = (
-        prev is not None and prev.status in _TERMINAL_TASK_STATUSES and incoming_status in {"queued", "running"}
+        prev is not None and prev.status in _TERMINAL_TASK_STATUSES and incoming_status != prev.status
     )
     if late_active_ignored:
         assert prev is not None

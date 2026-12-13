@@ -95,7 +95,7 @@ class SnapshotSubagentStepRecord(PersistedProtocolModel):
     subagent_id: str
     subagent_title: str
     title: str
-    status: Literal["running", "ok", "error", "cached", "blocked"]
+    status: Literal["running", "ok", "error", "cached", "blocked", "warn"]
     summary: str | None = None
     tool_name: str | None = None
     latency_ms: int | None = Field(default=None, ge=0)
@@ -230,7 +230,15 @@ def _merge_custom_artifact(
 class TurnFrameAccumulator:
     """服务端 SSE v1 帧有状态归约器，与前端 `reduceTurnFrame` 对称产出 `TurnSnapshot`。"""
 
-    def __init__(self, *, run_id: str = "", conversation_uid: str = "", mode: str = "default") -> None:
+    def __init__(
+        self,
+        *,
+        run_id: str = "",
+        conversation_uid: str = "",
+        mode: str = "default",
+        enforce_monotonic_seq: bool = True,
+    ) -> None:
+        self._enforce_monotonic_seq = enforce_monotonic_seq
         self._last_seq = 0
         self._run_id = run_id
         self._conversation_uid = conversation_uid
@@ -293,11 +301,33 @@ class TurnFrameAccumulator:
             self._step_order.append(step_id)
         return existing
 
+    def _finalize_running_steps(self, terminal_status: Literal["warn", "error"]) -> None:
+        """终态兜底收敛所有残余 running 态主步骤与子代理步骤，与前端状态机保持严格对称。"""
+        for step_id in self._step_order:
+            step = self._steps[step_id]
+            new_subs = []
+            subs_changed = False
+            for sub in step.subagent_steps:
+                if sub.status == "running":
+                    new_subs.append(sub.model_copy(update={"status": terminal_status, "ok": False}))
+                    subs_changed = True
+                else:
+                    new_subs.append(sub)
+            step_update: dict[str, Any] = {}
+            if step.status == "running":
+                step_update["status"] = terminal_status
+                step_update["ok"] = False
+            if subs_changed:
+                step_update["subagent_steps"] = new_subs
+            if step_update:
+                self._steps[step_id] = step.model_copy(update=step_update)
+
     def apply(self, frame: SseEventFrame) -> None:
-        """按严格单调 seq 幂等消费一条强类型 SSE v1 事件帧。"""
-        if frame.seq <= self._last_seq and self._last_seq > 0:
+        """按严格单调 seq（可选关闭以适配未编序内部流）幂等消费一条强类型 SSE v1 事件帧。"""
+        if self._enforce_monotonic_seq and frame.seq <= self._last_seq and self._last_seq > 0:
             return
-        self._last_seq = frame.seq
+        if frame.seq > self._last_seq:
+            self._last_seq = frame.seq
         p = frame.payload
 
         if isinstance(p, RunStartedPayload):
@@ -311,6 +341,9 @@ class TurnFrameAccumulator:
                 self._transitions = []
         elif isinstance(p, PhaseChangedPayload):
             if not p.is_subagent:
+                # 终态单调保护：已进入终态时同时忽略阶段覆写与迟到跃迁追加，确保 transitions[-1] 与 phase 一致
+                if self._phase in TERMINAL_TURN_PHASES:
+                    return
                 self._phase = p.to_phase
                 self._transitions.append(
                     TransitionRecord(
@@ -445,8 +478,7 @@ class TurnFrameAccumulator:
                 self._evidence_meta.update(p.metadata)
         elif isinstance(p, HitlRequestEventPayload):
             self._status = "awaiting_hitl"
-            if self._phase is None or self._phase not in TERMINAL_TURN_PHASES:
-                self._phase = "parked_hitl"
+            # 不在此抢跑改写 self._phase，交由 phase_changed(finalize -> parked_hitl) 或 done 统一驱动终态
             self._pending_hitl = HitlRequestPayload(
                 request_id=p.request_id,
                 kind=p.kind,
@@ -457,6 +489,9 @@ class TurnFrameAccumulator:
                 fields=list(p.fields),
                 initial_values=dict(p.initial_values),
                 submit_label=p.submit_label,
+                allow_custom_input=p.allow_custom_input,
+                custom_input_label=p.custom_input_label,
+                custom_input_placeholder=p.custom_input_placeholder,
                 metadata=dict(p.metadata),
             )
         elif isinstance(p, AsyncTaskCreatedPayload):
@@ -498,10 +533,14 @@ class TurnFrameAccumulator:
                 self._status = "refused"
             else:
                 self._status = "completed"
-            # 兼容旧流或无 phase_changed 帧场景：从 telemetry 补齐阶段与跃迁轨迹
+            # 兼容旧流或无 phase_changed 帧场景：从 telemetry 补齐终态阶段与跃迁轨迹
             if isinstance(p.telemetry, Mapping):
                 raw_phase = p.telemetry.get("phase")
-                if is_turn_phase(raw_phase) and (self._phase is None or self._phase not in TERMINAL_TURN_PHASES):
+                if (
+                    is_turn_phase(raw_phase)
+                    and raw_phase in TERMINAL_TURN_PHASES
+                    and (self._phase is None or self._phase not in TERMINAL_TURN_PHASES)
+                ):
                     self._phase = raw_phase
                 raw_transitions = p.telemetry.get("transitions")
                 if not self._transitions and isinstance(raw_transitions, list):
@@ -517,6 +556,7 @@ class TurnFrameAccumulator:
                     self._phase = "parked_hitl"
                 else:
                     self._phase = "done"
+            self._finalize_running_steps("error" if self._status == "error" else "warn")
             self._clean_content = self._compute_clean_content()
         elif isinstance(p, ErrorPayload):
             self._status = "error"
@@ -526,6 +566,7 @@ class TurnFrameAccumulator:
                 "message": p.message,
                 "retryable": p.retryable,
             }
+            self._finalize_running_steps("error")
 
     def _compute_clean_content(self) -> str:
         raw = self.content_text
