@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [0.5.0] - 2026-12-13
+
+### 新增与改进
+- **`StepStartPayload` 终端展示契约扩展**：Python 与 TypeScript 双端新增可选布尔字段 `hidden` 与 `is_meta` / `isMeta`（默认 `False`，100% 向后兼容），支持上层 UI 与 IM 过程卡片统一隐藏内部探测或渐进披露元工具步骤；
+- **黄金契约夹具与对称校验**：在 TypeScript 端校验中支持 `isMeta` / `is_meta` 布尔归一化与强类型校验，同步扩充 `protocol-v1` 黄金用例并完成双端一致验证。
+
 ## [0.4.0] - 2026-12-11
 
 ### 新增与改进
