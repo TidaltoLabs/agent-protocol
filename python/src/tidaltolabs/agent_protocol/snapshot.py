@@ -391,6 +391,12 @@ class TurnFrameAccumulator:
                         "hidden": bool(p.hidden),
                         "is_meta": bool(p.is_meta),
                         "status": "running",
+                        "ok": None,
+                        "latency_ms": 0,
+                        "summary": None,
+                        "error_code": None,
+                        "result_summary": None,
+                        "masked": False,
                     }
                 )
             else:

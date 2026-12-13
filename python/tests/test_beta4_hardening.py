@@ -151,3 +151,25 @@ def test_subagent_step_warn_and_enforce_monotonic_seq_false() -> None:
     snap = acc.to_snapshot()
     assert len(snap.steps) == 1
     assert snap.steps[0].subagent_steps[0].status == "warn"
+
+    # 验证重复 step_start 清零旧终态字段且保持 latency_ms=0（可完整通过 TurnSnapshot.model_validate 往返）
+    from tidaltolabs.agent_protocol import TurnSnapshot
+
+    acc_dup = TurnFrameAccumulator()
+    acc_dup.apply(build_sse_frame(1, "run_started", {"runId": "r2", "conversationUid": "c2", "mode": "data"}))
+    acc_dup.apply(build_sse_frame(2, "step_start", {"stepId": "s_dup", "toolName": "sql", "title": "首次"}))
+    acc_dup.apply(
+        build_sse_frame(
+            3,
+            "step_end",
+            {"stepId": "s_dup", "status": "error", "latencyMs": 120, "masked": True, "errorCode": "E1"},
+        )
+    )
+    acc_dup.apply(build_sse_frame(4, "step_start", {"stepId": "s_dup", "toolName": "sql", "title": "重试"}))
+    dumped = acc_dup.to_snapshot().model_dump(by_alias=True)
+    reloaded = TurnSnapshot.model_validate(dumped)
+    assert reloaded.steps[0].status == "running"
+    assert reloaded.steps[0].latency_ms == 0
+    assert reloaded.steps[0].masked is False
+    assert reloaded.steps[0].error_code is None
+
