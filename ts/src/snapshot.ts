@@ -1,4 +1,15 @@
+import type { TurnPhase } from "./phases.js";
 import type { AsyncTaskRecord, HitlRequestPayload } from "./tasks.js";
+
+export {
+  ALLOWED_TRANSITIONS,
+  TERMINAL_TURN_PHASES,
+  TURN_PHASES,
+  isAllowedTransition,
+  isTurnPhase,
+  validateTransition,
+  type TurnPhase
+} from "./phases.js";
 
 export type TurnSnapshotStatus =
   | "idle"
@@ -8,19 +19,6 @@ export type TurnSnapshotStatus =
   | "cancelled"
   | "refused"
   | "error";
-
-export type TurnPhase =
-  | "ingress"
-  | "route"
-  | "reconcile"
-  | "call_llm"
-  | "act_tools"
-  | "exit_gate"
-  | "parked_hitl"
-  | "finalize"
-  | "done"
-  | "failed"
-  | "cancelled";
 
 export interface TransitionRecord {
   fromPhase: TurnPhase;

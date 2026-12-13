@@ -12,12 +12,22 @@ MessageRole = Literal["system", "user", "assistant", "tool"]
 
 
 class ProtocolModel(BaseModel):
-    """协议模型基类：内部使用 snake_case，对外 JSON 统一序列化为 camelCase。"""
+    """协议模型基类：内部使用 snake_case，对外 JSON 统一序列化为 camelCase，实时帧严禁未知字段。"""
 
     model_config = ConfigDict(
         alias_generator=to_camel,
         populate_by_name=True,
         extra="forbid",
+    )
+
+
+class PersistedProtocolModel(BaseModel):
+    """持久化反序列化模型基类：保留 camelCase 互转，允许忽略未来版本新增字段以保障灰度回滚。"""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        extra="ignore",
     )
 
 

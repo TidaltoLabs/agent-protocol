@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
-from tidaltolabs.agent_protocol.messages import ProtocolModel
+from tidaltolabs.agent_protocol.messages import PersistedProtocolModel, ProtocolModel
 
 
 def normalize_task_status(value: Any) -> str:
@@ -37,7 +37,7 @@ class TurnUsage(ProtocolModel):
     cache_hit_pct: float | None = None
 
 
-class ArtifactRef(ProtocolModel):
+class ArtifactRef(PersistedProtocolModel):
     """异步任务生成的产物引用（支持长期保留 expires_at=None）。"""
 
     artifact_uid: str
@@ -49,7 +49,7 @@ class ArtifactRef(ProtocolModel):
     download_url: str | None = None
 
 
-class AsyncTaskRecord(ProtocolModel):
+class AsyncTaskRecord(PersistedProtocolModel):
     """后台异步长任务通用账本记录。"""
 
     task_uid: str
@@ -57,8 +57,10 @@ class AsyncTaskRecord(ProtocolModel):
     title: str
     status: TaskStatus
     stage: str | None = None
-    progress_pct: int = 0
+    progress_pct: int = Field(default=0, ge=0, le=100)
     conversation_uid: str | None = None
+    owner_id: str | None = None
+    worker_id: str | None = None
     artifact: ArtifactRef | None = None
     summary_payload: dict[str, Any] = Field(default_factory=dict)
     error_message: str | None = None
@@ -66,7 +68,7 @@ class AsyncTaskRecord(ProtocolModel):
     updated_at: datetime | None = None
 
 
-class HitlOption(ProtocolModel):
+class HitlOption(PersistedProtocolModel):
     """人机协同暂停卡候选项。"""
 
     id: str
@@ -75,7 +77,7 @@ class HitlOption(ProtocolModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class HitlFormField(ProtocolModel):
+class HitlFormField(PersistedProtocolModel):
     """HITL 动态结构化表单字段定义。"""
 
     name: str
@@ -122,7 +124,7 @@ def promote_hitl_fields(data: Any) -> Any:
     return out
 
 
-class HitlRequestPayload(ProtocolModel):
+class HitlRequestPayload(PersistedProtocolModel):
     """HITL 交互确认、实体消歧、多选或结构化动态表单请求载荷。"""
 
     request_id: str
@@ -181,22 +183,44 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
         "task_type": raw.get("taskType") or raw.get("task_type") or (prev.task_type if prev else "async_job"),
         "title": raw.get("title") or (prev.title if prev else task_uid),
         "status": final_status,
-        "stage": raw.get("stage") if raw.get("stage") is not None else (prev.stage if prev else None),
+        "stage": (
+            (prev.stage if prev else None)
+            if late_active_ignored
+            else (raw.get("stage") if raw.get("stage") is not None else (prev.stage if prev else None))
+        ),
         "progress_pct": int(pct),
         "conversation_uid": (
             raw.get("conversationUid")
             or raw.get("conversation_uid")
             or (prev.conversation_uid if prev else None)
         ),
-        "artifact": raw.get("artifact") if raw.get("artifact") is not None else (prev.artifact if prev else None),
+        "owner_id": (
+            raw.get("ownerId")
+            or raw.get("owner_id")
+            or (prev.owner_id if prev else None)
+        ),
+        "worker_id": (
+            raw.get("workerId")
+            or raw.get("worker_id")
+            or (prev.worker_id if prev else None)
+        ),
+        "artifact": (
+            (prev.artifact if prev else None)
+            if late_active_ignored
+            else (raw.get("artifact") if raw.get("artifact") is not None else (prev.artifact if prev else None))
+        ),
         "summary_payload": merged_summary,
         "error_message": (
-            raw.get("errorMessage")
-            if raw.get("errorMessage") is not None
+            (prev.error_message if prev else None)
+            if late_active_ignored
             else (
-                raw.get("error_message")
-                if raw.get("error_message") is not None
-                else (prev.error_message if prev else None)
+                raw.get("errorMessage")
+                if raw.get("errorMessage") is not None
+                else (
+                    raw.get("error_message")
+                    if raw.get("error_message") is not None
+                    else (prev.error_message if prev else None)
+                )
             )
         ),
         "created_at": raw.get("createdAt") or raw.get("created_at") or (prev.created_at if prev else None),

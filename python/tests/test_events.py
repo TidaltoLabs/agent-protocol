@@ -20,8 +20,8 @@ from tidaltolabs.agent_protocol import (
 )
 
 
-def test_parse_all_18_valid_events() -> None:
-    """逐一验证 18 种标准 SSE v1 事件均可被正确解析与往返序列化。"""
+def test_parse_all_19_valid_events() -> None:
+    """逐一验证 19 种标准 SSE v1 事件均可被正确解析与往返序列化。"""
     samples: list[tuple[str, dict[str, object]]] = [
         ("run_started", {"seq": 1, "runId": "r1", "conversationUid": "c1", "mode": "default"}),
         ("thinking_delta", {"seq": 2, "delta": "思考中...", "elapsedMs": 120, "done": False}),
@@ -96,10 +96,14 @@ def test_parse_all_18_valid_events() -> None:
             {"seq": 15, "taskUid": "tsk_1", "taskType": "deep_report", "title": "报告", "status": "queued"},
         ),
         ("async_task_updated", {"seq": 16, "taskUid": "tsk_1", "status": "running", "progressPct": 50}),
+        (
+            "phase_changed",
+            {"seq": 19, "fromPhase": "ingress", "toPhase": "route", "step": 0, "reason": "turn_routing"},
+        ),
         ("done", {"seq": 17, "finishReason": "stop", "usage": {"totalTokens": 100}, "totalMs": 800, "totalSteps": 2}),
         ("error", {"seq": 18, "errorCode": "LLM_TIMEOUT", "message": "超时", "retryable": True}),
     ]
-    assert len(ALLOWED_EVENTS) == 18
+    assert len(ALLOWED_EVENTS) == 19
     assert {name for name, _ in samples} == ALLOWED_EVENTS
 
     for name, payload in samples:
@@ -215,3 +219,20 @@ def test_step_start_hidden_and_is_meta_contract() -> None:
     assert isinstance(parsed.payload, StepStartPayload)
     assert parsed.payload.hidden is True
     assert parsed.payload.is_meta is True
+
+    with pytest.raises(ProtocolValidationError) as exc_info:
+        format_sse_frame("phase_changed", {"seq": 3, "fromPhase": "ingress", "toPhase": "bogus"})
+    assert exc_info.value.error_code == "INVALID_JSON_PAYLOAD"
+
+    for bad_frame in (
+        'event: phase_changed\ndata: {"seq": 4, "fromPhase": "ingress", "toPhase": "route", "step": true}\n\n',
+        'event: phase_changed\ndata: {"seq": 5, "fromPhase": "ingress", "toPhase": "route", "isSubagent": "false"}\n\n',
+        'event: error\ndata: {"seq": 6, "errorCode": "E", "message": "m", "retryable": null}\n\n',
+        'event: step_start\ndata: {"seq": 7, "stepId": "s", "toolName": "t", "title": "t", "is_meta": "false"}\n\n',
+        'event: step_retry\ndata: {"seq": 8, "stepId": "s", "attempt": true, "maxAttempts": 2, "reasonCode": "R"}\n\n',
+        'event: subagent_step\ndata: {"seq": 9, "parentStepId": "p", "subagentId": "sa", '
+        '"subagentTitle": "S", "stepId": "1", "status": "ok", "title": "t", "ok": "false"}\n\n',
+        'event: context_compacted\ndata: {"seq": 10, "beforeTokens": true, "afterTokens": 0}\n\n',
+    ):
+        with pytest.raises(ProtocolValidationError):
+            parse_sse_frame(bad_frame)

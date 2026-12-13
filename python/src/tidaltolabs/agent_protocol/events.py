@@ -6,10 +6,11 @@ import json
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 from pydantic.alias_generators import to_camel
 
 from tidaltolabs.agent_protocol.errors import ProtocolValidationError
+from tidaltolabs.agent_protocol.phases import TurnPhase
 from tidaltolabs.agent_protocol.tasks import (
     ArtifactRef,
     HitlFormField,
@@ -36,6 +37,7 @@ SseEventType = Literal[
     "hitl_request",
     "async_task_created",
     "async_task_updated",
+    "phase_changed",
     "done",
     "error",
 ]
@@ -57,6 +59,7 @@ ALLOWED_EVENTS: frozenset[str] = frozenset({
     "hitl_request",
     "async_task_created",
     "async_task_updated",
+    "phase_changed",
     "done",
     "error",
 })
@@ -107,9 +110,9 @@ class ContentResetPayload(_SsePayloadBase):
 class ContextCompactedPayload(_SsePayloadBase):
     """长对话上下文微压缩结果通知负载。"""
 
-    before_tokens: int = Field(ge=0)
-    after_tokens: int = Field(ge=0)
-    kept_messages: int = Field(default=0, ge=0)
+    before_tokens: StrictInt = Field(ge=0)
+    after_tokens: StrictInt = Field(ge=0)
+    kept_messages: StrictInt = Field(default=0, ge=0)
 
 
 class StepStartPayload(_SsePayloadBase):
@@ -127,16 +130,16 @@ class StepStartPayload(_SsePayloadBase):
     parent_step_id: str | None = None
     subagent_id: str | None = None
     subagent_title: str | None = None
-    hidden: bool = False
-    is_meta: bool = False
+    hidden: StrictBool = False
+    is_meta: StrictBool = False
 
 
 class StepRetryPayload(_SsePayloadBase):
     """步骤或规则护栏自愈重试通知负载。"""
 
     step_id: str
-    attempt: int = Field(ge=1)
-    max_attempts: int = Field(ge=1)
+    attempt: StrictInt = Field(ge=1)
+    max_attempts: StrictInt = Field(ge=1)
     reason_code: str
     reason_text: str = ""
     fix_hint: str = ""
@@ -147,13 +150,13 @@ class StepEndPayload(_SsePayloadBase):
 
     step_id: str
     status: Literal["ok", "error", "cached", "blocked", "warn"]
-    latency_ms: int = Field(ge=0)
+    latency_ms: StrictInt = Field(ge=0)
     summary: str | None = None
     error_code: str | None = None
-    ok: bool | None = None
+    ok: StrictBool | None = None
     tool_call_id: str | None = None
     result_summary: dict[str, Any] | None = None
-    masked: bool = False
+    masked: StrictBool = False
     parent_step_id: str | None = None
     subagent_id: str | None = None
     subagent_title: str | None = None
@@ -170,8 +173,8 @@ class SubagentStepPayload(_SsePayloadBase):
     title: str
     summary: str | None = None
     tool_name: str | None = None
-    latency_ms: int | None = Field(default=None, ge=0)
-    ok: bool | None = None
+    latency_ms: StrictInt | None = Field(default=None, ge=0)
+    ok: StrictBool | None = None
     error_code: str | None = None
     args_summary: dict[str, Any] | None = None
 
@@ -205,8 +208,8 @@ class EvidenceTablePayload(_SsePayloadBase):
     title: str
     columns: list[str]
     rows: list[Any]
-    total_rows: int = Field(ge=0)
-    truncated: bool = False
+    total_rows: StrictInt = Field(ge=0)
+    truncated: StrictBool = False
     export_ticket: str | None = None
     scope_code: str | None = None
     scope_name: str | None = None
@@ -289,9 +292,22 @@ class AsyncTaskUpdatedPayload(_SsePayloadBase):
     task_uid: str
     status: TaskStatus
     stage: str | None = None
-    progress_pct: int | None = Field(default=None, ge=0, le=100)
+    progress_pct: StrictInt | None = Field(default=None, ge=0, le=100)
     artifact: ArtifactRef | None = None
     error_message: str | None = None
+
+
+class PhaseChangedPayload(_SsePayloadBase):
+    """第 19 类事件：水平触发状态机实时阶段跃迁事件负载。"""
+
+    from_phase: TurnPhase
+    to_phase: TurnPhase
+    step: StrictInt = Field(default=0, ge=0)
+    reason: str = ""
+    is_subagent: StrictBool = False
+    subagent_id: str | None = None
+    timestamp_ms: StrictInt | None = Field(default=None, ge=0)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class DonePayload(_SsePayloadBase):
@@ -319,7 +335,7 @@ class ErrorPayload(_SsePayloadBase):
 
     error_code: str
     message: str
-    retryable: bool = False
+    retryable: StrictBool = False
 
 
 SseEventPayload = (
@@ -339,6 +355,7 @@ SseEventPayload = (
     | HitlRequestEventPayload
     | AsyncTaskCreatedPayload
     | AsyncTaskUpdatedPayload
+    | PhaseChangedPayload
     | DonePayload
     | ErrorPayload
 )
@@ -360,6 +377,7 @@ _PAYLOAD_MODELS: dict[str, type[_SsePayloadBase]] = {
     "hitl_request": HitlRequestEventPayload,
     "async_task_created": AsyncTaskCreatedPayload,
     "async_task_updated": AsyncTaskUpdatedPayload,
+    "phase_changed": PhaseChangedPayload,
     "done": DonePayload,
     "error": ErrorPayload,
 }
@@ -469,7 +487,10 @@ def format_sse_frame(event_name: str, payload: dict[str, Any] | BaseModel) -> st
     if isinstance(seq_val, bool) or not isinstance(seq_val, int) or seq_val < 1:
         raise ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段")
 
-    # 通过强类型模型二次校验，保证序列化输出满足契约
-    validated = _PAYLOAD_MODELS[event_name].model_validate(raw_dict)
+    # 通过强类型模型二次校验，保证序列化输出满足契约，并统一抛 ProtocolValidationError
+    try:
+        validated = _PAYLOAD_MODELS[event_name].model_validate(raw_dict)
+    except ValidationError as exc:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE 负载校验失败: {exc}") from exc
     dumped = validated.model_dump(by_alias=True, exclude_none=True)
     return f"id: {seq_val}\nevent: {event_name}\ndata: {json.dumps(dumped, ensure_ascii=False, default=str)}\n\n"

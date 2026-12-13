@@ -1,4 +1,7 @@
-export type TurnAuditStatus = "succeeded" | "failed" | "cancelled" | "hitl_paused";
+import type { TurnPhase } from "./phases.js";
+import type { GuardSource } from "./tasks.js";
+
+export type TurnAuditStatus = "succeeded" | "failed" | "cancelled" | "hitl_paused" | "refused";
 
 export type ToolAuditStatus = "ok" | "warn" | "error" | "cached" | "blocked";
 
@@ -24,13 +27,15 @@ export interface TurnAuditRecord {
   providerId?: string | null;
   system1Ready: boolean;
   guardVerdict?: string | null;
-  guardSource?: string | null;
+  guardSource?: GuardSource | null;
   guardLatencyMs: number;
   fastLaneRoute?: string | null;
   compactedLayers: string[];
   trippedScopes: string[];
   errorCode?: string | null;
   errorMessage?: string | null;
+  phase?: TurnPhase | null;
+  transitionCount?: number;
   telemetry: Record<string, unknown>;
   createdAt?: string | null;
 }

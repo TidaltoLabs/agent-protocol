@@ -70,6 +70,8 @@ export interface AsyncTaskRecord {
   stage?: string | null;
   progressPct: number;
   conversationUid?: string | null;
+  ownerId?: string | null;
+  workerId?: string | null;
   artifact?: ArtifactRef | null;
   summaryPayload?: Record<string, unknown>;
   errorMessage?: string | null;
@@ -129,7 +131,7 @@ export function mergeTaskRecord(
   const finalStatus: TaskStatus = lateActiveIgnored && prev ? prev.status : incomingStatus;
 
   const progressPct =
-    !lateActiveIgnored && patch.progressPct !== undefined
+    !lateActiveIgnored && patch.progressPct != null
       ? patch.progressPct
       : finalStatus === "succeeded"
         ? 100
@@ -140,15 +142,21 @@ export function mergeTaskRecord(
     taskType: patch.taskType ?? prev?.taskType ?? "async_job",
     title: patch.title ?? prev?.title ?? taskUid,
     status: finalStatus,
-    stage: patch.stage !== undefined ? patch.stage : (prev?.stage ?? null),
+    stage: lateActiveIgnored ? (prev?.stage ?? null) : (patch.stage != null ? patch.stage : (prev?.stage ?? null)),
     progressPct,
     conversationUid: patch.conversationUid ?? prev?.conversationUid,
-    artifact: patch.artifact !== undefined ? patch.artifact : (prev?.artifact ?? null),
+    ownerId: patch.ownerId ?? prev?.ownerId ?? null,
+    workerId: patch.workerId ?? prev?.workerId ?? null,
+    artifact: lateActiveIgnored
+      ? (prev?.artifact ?? null)
+      : (patch.artifact != null ? patch.artifact : (prev?.artifact ?? null)),
     summaryPayload:
       prev?.summaryPayload || patch.summaryPayload
         ? { ...(prev?.summaryPayload ?? {}), ...(patch.summaryPayload ?? {}) }
         : undefined,
-    errorMessage: patch.errorMessage !== undefined ? patch.errorMessage : (prev?.errorMessage ?? null),
+    errorMessage: lateActiveIgnored
+      ? (prev?.errorMessage ?? null)
+      : (patch.errorMessage != null ? patch.errorMessage : (prev?.errorMessage ?? null)),
     createdAt: patch.createdAt ?? prev?.createdAt ?? null,
     updatedAt: patch.updatedAt ?? prev?.updatedAt ?? null
   };

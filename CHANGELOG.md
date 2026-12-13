@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## [1.0.0-beta.2] - 2026-12-13
+
+### 新增与改进
+- **第 19 类实时状态机跃迁事件 `phase_changed`（Py + TS）**：双端新增 `PhaseChangedPayload` 并纳入 `ALLOWED_EVENTS` / `SseEventType`，支持运行期实时推送 `fromPhase` / `toPhase` / `step` / `reason` / `isSubagent` / `subagentId`，同时保持 `done.telemetry` 兜底兼容；
+- **12 态真 LT 状态机闭环与白名单校验**：`TurnPhase` 新增第 12 态 `"synthesis"`，双端导出 `ALLOWED_TRANSITIONS`、`is_allowed_transition()` / `isAllowedTransition()`、`validate_transition()` / `validateTransition()` 及运行时校验守卫 `is_turn_phase()` / `isTurnPhase()`；
+- **`TurnAuditStatus("refused")`、`AsyncTaskRecord` 多租户字段与累加器/校验对齐**：`TurnAuditStatus` 补充 `"refused"`，`TurnAuditRecord` 新增 `phase` 与 `transition_count` / `transitionCount`；`AsyncTaskRecord` 新增 `owner_id` / `ownerId` 与 `worker_id` / `workerId`；`merge_task_record()` 对终态迟到活跃帧冻结终态字段；`TurnFrameAccumulator` 原生实时归约 `phase_changed` 并支持以 `phase="failed"` 归约 `error` 帧；Python 与 TS 双端载荷全面收紧 `StrictInt` / `StrictBool` 严格类型校验并扩展负向黄金契约夹具。
+
 ## [1.0.0-beta.1] - 2026-12-13
 
 ### 新增与改进

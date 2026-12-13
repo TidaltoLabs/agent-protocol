@@ -3,15 +3,23 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ALLOWED_EVENTS,
+  ALLOWED_TRANSITIONS,
+  InvalidTransitionError,
   ProtocolValidationError,
+  TERMINAL_TURN_PHASES,
+  TURN_PHASES,
   formatSseFrame,
+  isAllowedTransition,
+  isTurnPhase,
   mergeTaskRecord,
   normalizeTaskStatus,
   parseSseFrame,
+  validateTransition,
   type CustomArtifactPayload,
   type DonePayload,
   type EvidenceTablePayload,
   type HitlRequestEventPayload,
+  type PhaseChangedPayload,
   type StepStartPayload,
   type SubagentStepPayload,
   type TransitionRecord,
@@ -19,7 +27,7 @@ import {
 } from "../src/index.js";
 
 describe("SSE v1 帧解析与序列化", () => {
-  it("应正确序列化与解析全部 18 种合法事件", () => {
+  it("应正确序列化与解析全部 19 种合法事件", () => {
     const samples: Array<[typeof ALLOWED_EVENTS[number], Record<string, unknown>]> = [
       ["run_started", { seq: 1, runId: "r1", conversationUid: "c1", mode: "default" }],
       ["thinking_delta", { seq: 2, delta: "思考中", elapsedMs: 120, done: false }],
@@ -59,11 +67,12 @@ describe("SSE v1 帧解析与序列化", () => {
       ["hitl_request", { seq: 14, requestId: "h1", kind: "approval", prompt: "确认？", options: [] }],
       ["async_task_created", { seq: 15, taskUid: "tsk_1", taskType: "deep_report", title: "报告", status: "queued" }],
       ["async_task_updated", { seq: 16, taskUid: "tsk_1", status: "running", progressPct: 50 }],
+      ["phase_changed", { seq: 19, fromPhase: "ingress", toPhase: "route", step: 0, reason: "turn_routing" }],
       ["done", { seq: 17, finishReason: "stop", usage: {}, totalMs: 800, totalSteps: 2 }],
       ["error", { seq: 18, errorCode: "TIMEOUT", message: "超时", retryable: true }]
     ];
 
-    expect(ALLOWED_EVENTS).toHaveLength(18);
+    expect(ALLOWED_EVENTS).toHaveLength(19);
     expect(samples).toHaveLength(ALLOWED_EVENTS.length);
     for (const [ev, payload] of samples) {
       const raw = formatSseFrame(ev, payload as { seq: number });
@@ -305,5 +314,94 @@ describe("SSE v1 帧解析与序列化", () => {
     };
     expect(snap.phase).toBe("done");
     expect(snap.transitions?.[0]?.toPhase).toBe("reconcile");
+  });
+
+  it("1.0.0-beta.2 应支持 phase_changed、12 态跃迁矩阵与严格 error.retryable / mergeTaskRecord", () => {
+    expect(TURN_PHASES).toHaveLength(12);
+    expect(TURN_PHASES).toContain("synthesis");
+    expect(isTurnPhase("synthesis")).toBe(true);
+    expect(isTurnPhase("nope")).toBe(false);
+    expect(isAllowedTransition("act_tools", "synthesis")).toBe(true);
+    expect(isAllowedTransition("done", "ingress")).toBe(false);
+
+    for (const term of TERMINAL_TURN_PHASES) {
+      expect(ALLOWED_TRANSITIONS[term].size).toBe(0);
+      expect(() => validateTransition(term, "reconcile")).toThrow(InvalidTransitionError);
+    }
+
+    const sse = formatSseFrame("phase_changed", {
+      seq: 30,
+      fromPhase: "act_tools",
+      toPhase: "synthesis",
+      step: 2,
+      reason: "circuit_breaker"
+    } as PhaseChangedPayload);
+    const parsed = parseSseFrame(sse);
+    expect(parsed.event).toBe("phase_changed");
+    expect((parsed.payload as PhaseChangedPayload).toPhase).toBe("synthesis");
+
+    expect(() =>
+      parseSseFrame('event: error\ndata: {"seq": 31, "errorCode": "E", "message": "m", "retryable": "false"}\n\n')
+    ).toThrow(ProtocolValidationError);
+
+    const doneTask = mergeTaskRecord(null, {
+      taskUid: "tsk_ts_1",
+      taskType: "excel",
+      title: "导出",
+      status: "succeeded",
+      stage: "done",
+      progressPct: 100
+    });
+    const afterLate = mergeTaskRecord(doneTask, {
+      taskUid: "tsk_ts_1",
+      status: "running",
+      stage: "late_running",
+      progressPct: 10,
+      errorMessage: "late"
+    });
+    expect(afterLate.status).toBe("succeeded");
+    expect(afterLate.stage).toBe("done");
+    expect(afterLate.errorMessage).toBeNull();
+
+    const runningTask = mergeTaskRecord(null, {
+      taskUid: "tsk_ts_2",
+      taskType: "excel",
+      title: "导出",
+      status: "running",
+      stage: "s1",
+      progressPct: 50
+    });
+    const afterNullPatch = mergeTaskRecord(runningTask, {
+      taskUid: "tsk_ts_2",
+      status: "running",
+      stage: null,
+      progressPct: null
+    } as unknown as Parameters<typeof mergeTaskRecord>[1]);
+    expect(afterNullPatch.progressPct).toBe(50);
+    expect(afterNullPatch.stage).toBe("s1");
+
+    for (const badSse of [
+      'event: phase_changed\ndata: {"seq": 32, "fromPhase": "ingress", "toPhase": "route", "step": true}\n\n',
+      'event: phase_changed\ndata: {"seq": 33, "fromPhase": "ingress", "toPhase": "route", "reason": 123}\n\n',
+      'event: phase_changed\ndata: {"seq": 34, "fromPhase": "ingress", "toPhase": "route", "timestampMs": 1.5}\n\n',
+      'event: error\ndata: {"seq": 35, "errorCode": "E", "message": "m", "retryable": null}\n\n',
+      'event: step_start\ndata: {"seq": 36, "stepId": "s", "toolName": "t", "title": "t", "is_meta": "false"}\n\n',
+      'event: async_task_updated\ndata: {"seq": 37, "taskUid": "t1", "status": "running", "progressPct": 12.5}\n\n',
+      'event: context_compacted\ndata: {"seq": 38, "beforeTokens": 100.5, "afterTokens": 50}\n\n',
+      'event: context_compacted\ndata: {"seq": 42, "beforeTokens": 100, "afterTokens": 50, "keptMessages": null}\n\n',
+      'event: step_end\ndata: {"seq": 39, "stepId": "s1", "status": "ok", "latencyMs": 1.2}\n\n',
+      'event: evidence_table\ndata: {"seq": 40, "tableId": "t1", "title": "t", "columns": [], "rows": [], "totalRows": 2.5}\n\n'
+    ]) {
+      expect(() => parseSseFrame(badSse)).toThrow(ProtocolValidationError);
+    }
+
+    expect(() =>
+      formatSseFrame("async_task_updated", {
+        seq: 41,
+        taskUid: "t1",
+        status: "running",
+        progressPct: Number.NaN
+      } as unknown as Parameters<typeof formatSseFrame>[1])
+    ).toThrow(ProtocolValidationError);
   });
 });

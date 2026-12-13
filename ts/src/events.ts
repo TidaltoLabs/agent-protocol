@@ -1,4 +1,5 @@
 import { ProtocolValidationError } from "./errors.js";
+import { isTurnPhase, type TurnPhase } from "./phases.js";
 import {
   normalizeTaskStatus,
   type ArtifactRef,
@@ -8,7 +9,7 @@ import {
   type TaskStatus
 } from "./tasks.js";
 
-/** SSE v1 合法事件类型白名单（18 类） */
+/** SSE v1 合法事件类型白名单（19 类） */
 export const ALLOWED_EVENTS = [
   "run_started",
   "thinking_delta",
@@ -26,6 +27,7 @@ export const ALLOWED_EVENTS = [
   "hitl_request",
   "async_task_created",
   "async_task_updated",
+  "phase_changed",
   "done",
   "error"
 ] as const;
@@ -194,6 +196,17 @@ export interface AsyncTaskUpdatedPayload extends SsePayloadBase {
   errorMessage?: string | null;
 }
 
+export interface PhaseChangedPayload extends SsePayloadBase {
+  fromPhase: TurnPhase;
+  toPhase: TurnPhase;
+  step?: number;
+  reason?: string;
+  isSubagent?: boolean;
+  subagentId?: string | null;
+  timestampMs?: number | null;
+  metadata?: Record<string, unknown>;
+}
+
 export interface DonePayload extends SsePayloadBase {
   finishReason:
     | "stop"
@@ -234,6 +247,7 @@ export type SseEventPayload =
   | HitlRequestEventPayload
   | AsyncTaskCreatedPayload
   | AsyncTaskUpdatedPayload
+  | PhaseChangedPayload
   | DonePayload
   | ErrorPayload;
 
@@ -267,10 +281,10 @@ function assertString(rec: Record<string, unknown>, field: string, allowEmpty = 
   }
 }
 
-function assertNonNegNumber(rec: Record<string, unknown>, field: string): void {
+function assertNonNegInteger(rec: Record<string, unknown>, field: string): void {
   const val = rec[field];
-  if (typeof val !== "number" || !Number.isFinite(val) || val < 0) {
-    throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `SSE 负载字段 ${field} 必须为非负数字`);
+  if (typeof val !== "number" || !Number.isInteger(val) || val < 0) {
+    throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `SSE 负载字段 ${field} 必须为非负整数`);
   }
 }
 
@@ -295,15 +309,18 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
     case "content_reset":
       break;
     case "context_compacted":
-      assertNonNegNumber(rec, "beforeTokens");
-      assertNonNegNumber(rec, "afterTokens");
+      assertNonNegInteger(rec, "beforeTokens");
+      assertNonNegInteger(rec, "afterTokens");
+      if (rec.keptMessages !== undefined) {
+        assertNonNegInteger(rec, "keptMessages");
+      }
       break;
     case "step_start":
       assertString(rec, "stepId", false);
       assertString(rec, "toolName", false);
       assertString(rec, "title", false);
       if (rec.isMeta === undefined && rec.is_meta !== undefined) {
-        rec.isMeta = Boolean(rec.is_meta);
+        rec.isMeta = rec.is_meta;
         delete rec.is_meta;
       }
       if (rec.hidden !== undefined) {
@@ -320,10 +337,10 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
     case "step_retry":
       assertString(rec, "stepId", false);
       assertString(rec, "reasonCode", false);
-      if (typeof rec.attempt !== "number" || rec.attempt < 1) {
+      if (typeof rec.attempt !== "number" || !Number.isInteger(rec.attempt) || rec.attempt < 1) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "step_retry.attempt 必须为正整数");
       }
-      if (typeof rec.maxAttempts !== "number" || rec.maxAttempts < 1) {
+      if (typeof rec.maxAttempts !== "number" || !Number.isInteger(rec.maxAttempts) || rec.maxAttempts < 1) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "step_retry.maxAttempts 必须为正整数");
       }
       break;
@@ -332,7 +349,7 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       if (typeof rec.status !== "string" || !STEP_END_STATUSES.has(rec.status)) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 step_end.status: ${String(rec.status)}`);
       }
-      assertNonNegNumber(rec, "latencyMs");
+      assertNonNegInteger(rec, "latencyMs");
       break;
     case "subagent_step":
       assertString(rec, "parentStepId", false);
@@ -362,7 +379,7 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
         assertString(rec, "toolName", false);
       }
       if (rec.latencyMs !== undefined && rec.latencyMs !== null) {
-        assertNonNegNumber(rec, "latencyMs");
+        assertNonNegInteger(rec, "latencyMs");
       }
       if (rec.ok !== undefined && rec.ok !== null && typeof rec.ok !== "boolean") {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "subagent_step.ok 必须为布尔值");
@@ -407,11 +424,13 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       if (!Array.isArray(rec.columns) || !Array.isArray(rec.rows)) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "evidence_table 必须包含数组 columns 与 rows");
       }
-      assertNonNegNumber(rec, "totalRows");
+      assertNonNegInteger(rec, "totalRows");
       const sc = rec.scopeCode ?? rec.spaceCode;
       const sn = rec.scopeName ?? rec.spaceName;
       if (sc !== undefined && rec.scopeCode === undefined) rec.scopeCode = sc;
       if (sn !== undefined && rec.scopeName === undefined) rec.scopeName = sn;
+      delete rec.spaceCode;
+      delete rec.spaceName;
       delete rec.tables;
       break;
     }
@@ -431,15 +450,23 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
           ? (rec.metadata as Record<string, unknown>)
           : null;
       if ((!Array.isArray(rec.options) || rec.options.length === 0) && meta && Array.isArray(meta.candidates)) {
+        const knownKeys = new Set(["id", "code", "value", "label", "name", "title", "description"]);
         rec.options = meta.candidates
           .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
           .map((item, idx) => {
             const id = String(item.id ?? item.code ?? item.value ?? `opt_${idx + 1}`);
             const label = String(item.label ?? item.name ?? item.title ?? id);
+            const extra: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(item)) {
+              if (!knownKeys.has(k)) {
+                extra[k] = v;
+              }
+            }
             return {
               id,
               label,
-              ...(item.description !== undefined ? { description: String(item.description) } : {})
+              ...(item.description !== undefined ? { description: String(item.description) } : {}),
+              ...(Object.keys(extra).length > 0 ? { metadata: extra } : {})
             };
           });
       }
@@ -482,9 +509,37 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       }
       if (rec.progressPct !== undefined && rec.progressPct !== null) {
         const pct = rec.progressPct;
-        if (typeof pct !== "number" || pct < 0 || pct > 100) {
-          throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "async_task_updated.progressPct 必须在 0~100 之间");
+        if (typeof pct !== "number" || !Number.isInteger(pct) || pct < 0 || pct > 100) {
+          throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "async_task_updated.progressPct 必须为 0~100 之间的整数");
         }
+      }
+      break;
+    case "phase_changed":
+      if (!isTurnPhase(rec.fromPhase)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 phase_changed.fromPhase: ${String(rec.fromPhase)}`);
+      }
+      if (!isTurnPhase(rec.toPhase)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 phase_changed.toPhase: ${String(rec.toPhase)}`);
+      }
+      if (rec.step === undefined) {
+        rec.step = 0;
+      } else {
+        assertNonNegInteger(rec, "step");
+      }
+      if (rec.reason !== undefined && typeof rec.reason !== "string") {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "phase_changed.reason 必须为字符串");
+      }
+      if (rec.isSubagent !== undefined && typeof rec.isSubagent !== "boolean") {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "phase_changed.isSubagent 必须为布尔值");
+      }
+      if (rec.subagentId !== undefined && rec.subagentId !== null && typeof rec.subagentId !== "string") {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "phase_changed.subagentId 必须为字符串或 null");
+      }
+      if (rec.timestampMs !== undefined && rec.timestampMs !== null) {
+        assertNonNegInteger(rec, "timestampMs");
+      }
+      if (rec.metadata !== undefined) {
+        assertPlainObject(rec.metadata, "metadata");
       }
       break;
     case "done":
@@ -499,8 +554,10 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
     case "error":
       assertString(rec, "errorCode", false);
       assertString(rec, "message", true);
-      if (typeof rec.retryable !== "boolean") {
-        rec.retryable = Boolean(rec.retryable ?? false);
+      if (rec.retryable === undefined) {
+        rec.retryable = false;
+      } else if (typeof rec.retryable !== "boolean") {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "error.retryable 必须为布尔值");
       }
       break;
   }
@@ -508,7 +565,7 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
 }
 
 /**
- * 解析并校验标准 SSE v1 事件文本帧（对称执行 17 类事件必填字段与枚举校验）。
+ * 解析并校验标准 SSE v1 事件文本帧（对称执行 19 类事件必填字段与枚举校验）。
  *
  * @param raw - 原始 SSE 文本块
  * @returns 强类型事件帧对象

@@ -4,7 +4,7 @@ export {
   type TurnAuditRecord,
   type TurnAuditStatus
 } from "./audit.js";
-export { ProtocolValidationError, type ProtocolErrorCode } from "./errors.js";
+export { InvalidTransitionError, ProtocolValidationError, type ProtocolErrorCode } from "./errors.js";
 export {
   ALLOWED_EVENTS,
   formatSseFrame,
@@ -21,6 +21,7 @@ export {
   type EvidenceMetaPayload,
   type EvidenceTablePayload,
   type HitlRequestEventPayload,
+  type PhaseChangedPayload,
   type RunStartedPayload,
   type SseEventFrame,
   type SseEventPayload,
@@ -50,13 +51,21 @@ export {
   stripDanglingChartPlaceholders,
   type ArtifactPlaceholder
 } from "./placeholders.js";
+export {
+  ALLOWED_TRANSITIONS,
+  TERMINAL_TURN_PHASES,
+  TURN_PHASES,
+  isAllowedTransition,
+  isTurnPhase,
+  validateTransition,
+  type TurnPhase
+} from "./phases.js";
 export type {
   CustomArtifactRecord,
   SnapshotStepRecord,
   SnapshotStepRetryRecord,
   SnapshotSubagentStepRecord,
   TransitionRecord,
-  TurnPhase,
   TurnSnapshot,
   TurnSnapshotStatus
 } from "./snapshot.js";

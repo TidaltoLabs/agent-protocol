@@ -6,7 +6,7 @@ from tidaltolabs.agent_protocol.audit import (
     TurnAuditRecord,
     TurnAuditStatus,
 )
-from tidaltolabs.agent_protocol.errors import ProtocolValidationError
+from tidaltolabs.agent_protocol.errors import InvalidTransitionError, ProtocolValidationError
 from tidaltolabs.agent_protocol.events import (
     ALLOWED_EVENTS,
     AsyncTaskCreatedPayload,
@@ -21,6 +21,7 @@ from tidaltolabs.agent_protocol.events import (
     EvidenceMetaPayload,
     EvidenceTablePayload,
     HitlRequestEventPayload,
+    PhaseChangedPayload,
     RunStartedPayload,
     SseEventFrame,
     SseEventPayload,
@@ -40,6 +41,7 @@ from tidaltolabs.agent_protocol.messages import (
     ContentBlock,
     ImageBlock,
     MessageRole,
+    PersistedProtocolModel,
     ProtocolModel,
     TextBlock,
     ThinkingBlock,
@@ -54,6 +56,9 @@ from tidaltolabs.agent_protocol.placeholders import (
     strip_dangling_chart_placeholders,
 )
 from tidaltolabs.agent_protocol.snapshot import (
+    ALLOWED_TRANSITIONS,
+    TERMINAL_TURN_PHASES,
+    TURN_PHASES,
     CustomArtifactRecord,
     SnapshotStepRecord,
     SnapshotStepRetryRecord,
@@ -63,6 +68,9 @@ from tidaltolabs.agent_protocol.snapshot import (
     TurnPhase,
     TurnSnapshot,
     TurnSnapshotStatus,
+    is_allowed_transition,
+    is_turn_phase,
+    validate_transition,
 )
 from tidaltolabs.agent_protocol.tasks import (
     ArtifactRef,
@@ -80,11 +88,12 @@ from tidaltolabs.agent_protocol.tasks import (
     normalize_task_status,
 )
 
-__version__ = "1.0.0b1"
+__version__ = "1.0.0b2"
 
 __all__ = [
     "__version__",
     "ALLOWED_EVENTS",
+    "ALLOWED_TRANSITIONS",
     "ArtifactPlaceholder",
     "ArtifactRef",
     "ArtifactRefBlock",
@@ -112,7 +121,10 @@ __all__ = [
     "HitlRequestEventPayload",
     "HitlRequestPayload",
     "ImageBlock",
+    "InvalidTransitionError",
     "MessageRole",
+    "PersistedProtocolModel",
+    "PhaseChangedPayload",
     "ProtocolModel",
     "ProtocolValidationError",
     "RunStartedPayload",
@@ -126,6 +138,8 @@ __all__ = [
     "StepRetryPayload",
     "StepStartPayload",
     "SubagentStepPayload",
+    "TERMINAL_TURN_PHASES",
+    "TURN_PHASES",
     "TaskStatus",
     "TextBlock",
     "ThinkingBlock",
@@ -146,9 +160,12 @@ __all__ = [
     "extract_artifact_placeholders",
     "extract_chart_placeholders",
     "format_sse_frame",
+    "is_allowed_transition",
+    "is_turn_phase",
     "merge_task_record",
     "normalize_task_status",
     "parse_sse_frame",
     "strip_dangling_artifact_placeholders",
     "strip_dangling_chart_placeholders",
+    "validate_transition",
 ]

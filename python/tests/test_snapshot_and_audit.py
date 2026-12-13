@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from tidaltolabs.agent_protocol import (
+    ALLOWED_TRANSITIONS,
+    TERMINAL_TURN_PHASES,
+    TURN_PHASES,
     HitlFormField,
     HitlOption,
     HitlRequestPayload,
+    InvalidTransitionError,
     ToolAuditRecord,
     TransitionRecord,
     TurnAuditRecord,
@@ -13,7 +17,11 @@ from tidaltolabs.agent_protocol import (
     TurnSnapshot,
     build_sse_frame,
     extract_artifact_placeholders,
+    is_allowed_transition,
+    is_turn_phase,
+    merge_task_record,
     strip_dangling_artifact_placeholders,
+    validate_transition,
 )
 
 
@@ -54,7 +62,7 @@ def test_artifact_placeholders_and_hitl_form_fields() -> None:
 
 
 def test_turn_frame_accumulator_and_audit_records() -> None:
-    """验证 TurnFrameAccumulator 完整归约 18 类事件、custom_artifact 增量合并及悬空锚点清理。"""
+    """验证 TurnFrameAccumulator 完整归约 19 类事件、custom_artifact 增量合并及悬空锚点清理。"""
     acc = TurnFrameAccumulator()
     frames = [
         build_sse_frame(1, "run_started", {"runId": "r_1", "conversationUid": "c_1", "mode": "data"}),
@@ -215,3 +223,127 @@ def test_turn_snapshot_phase_and_transitions_backward_compat() -> None:
     legacy_snap = TurnSnapshot.model_validate({"runId": "r_legacy"})
     assert legacy_snap.phase is None
     assert legacy_snap.transitions == []
+
+
+def test_v1_beta2_lt_phases_accumulator_and_task_merge() -> None:
+    """验证 12 态跃迁矩阵、phase_changed 原生归约、error 终态与 merge_task_record 冻结语义。"""
+    import pytest
+
+    assert len(TURN_PHASES) == 12
+    assert "synthesis" in TURN_PHASES
+    assert TERMINAL_TURN_PHASES == frozenset({"done", "failed", "cancelled", "parked_hitl"})
+    assert is_turn_phase("synthesis") is True
+    assert is_turn_phase("invalid_phase") is False
+    assert is_allowed_transition("act_tools", "synthesis") is True
+    assert is_allowed_transition("done", "call_llm") is False
+
+    for term in TERMINAL_TURN_PHASES:
+        assert ALLOWED_TRANSITIONS[term] == frozenset()
+        with pytest.raises(InvalidTransitionError) as exc_info:
+            validate_transition(term, "reconcile")
+        assert exc_info.value.error_code == "INVALID_TRANSITION"
+
+    # TurnFrameAccumulator 原生消费 phase_changed（并忽略子代理阶段对主轮覆盖）
+    acc = TurnFrameAccumulator(run_id="r_lt", conversation_uid="c_lt", mode="default")
+    acc.apply(build_sse_frame(1, "run_started", {"runId": "r_lt", "conversationUid": "c_lt", "mode": "default"}))
+    acc.apply(
+        build_sse_frame(
+            2,
+            "phase_changed",
+            {"fromPhase": "ingress", "toPhase": "route", "step": 0, "reason": "turn_routing"},
+        )
+    )
+    acc.apply(
+        build_sse_frame(
+            3,
+            "phase_changed",
+            {
+                "fromPhase": "call_llm",
+                "toPhase": "act_tools",
+                "step": 1,
+                "reason": "sub_step",
+                "isSubagent": True,
+                "subagentId": "sub_1",
+            },
+        )
+    )
+    acc.apply(
+        build_sse_frame(
+            4,
+            "phase_changed",
+            {"fromPhase": "route", "toPhase": "reconcile", "step": 1, "reason": "step_1"},
+        )
+    )
+    acc.apply(build_sse_frame(5, "error", {"errorCode": "BOOM", "message": "failed", "retryable": False}))
+    snap = acc.to_snapshot()
+    assert snap.phase == "failed"
+    assert snap.status == "error"
+    assert [t.to_phase for t in snap.transitions] == ["route", "reconcile"]
+
+    # merge_task_record 终态后迟到活跃帧不得覆写 stage/errorMessage
+    t1 = merge_task_record(
+        None,
+        {
+            "taskUid": "tsk_1",
+            "taskType": "report",
+            "title": "月报",
+            "status": "succeeded",
+            "stage": "completed",
+            "progressPct": 100,
+        },
+    )
+    t2 = merge_task_record(
+        t1,
+        {"taskUid": "tsk_1", "status": "running", "stage": "old_stage", "progressPct": 20, "errorMessage": "stale"},
+    )
+    assert t2.status == "succeeded"
+    assert t2.progress_pct == 100
+    assert t2.stage == "completed"
+    assert t2.error_message is None
+
+    # TurnAuditStatus 支持 refused 与强类型 GuardSource
+    refused_audit = TurnAuditRecord(
+        run_id="r_ref",
+        conversation_uid="c_ref",
+        user_id="u1",
+        status="refused",
+        guard_source="rule",
+        phase="done",
+        transition_count=2,
+    )
+    assert refused_audit.status == "refused"
+    assert refused_audit.phase == "done"
+
+
+def test_persisted_models_ignore_unknown_future_fields() -> None:
+    """验证持久化快照与审计模型在灰度回滚场景下可安全忽略未来版本新增字段。"""
+    snap = TurnSnapshot.model_validate(
+        {
+            "runId": "r_future",
+            "conversationUid": "c_future",
+            "futureV11Field": "hello",
+            "steps": [{"stepId": "s1", "toolName": "sql", "title": "查询", "futureStepAttr": 123}],
+            "transitions": [{"fromPhase": "ingress", "toPhase": "route", "futureMeta": True}],
+            "pendingHitl": {
+                "requestId": "h1",
+                "kind": "approval",
+                "prompt": "确认",
+                "futureHitlFlag": "x",
+            },
+            "tasks": [{"taskUid": "t1", "taskType": "export", "title": "导出", "status": "queued", "futureTask": 1}],
+        }
+    )
+    assert snap.run_id == "r_future"
+    assert len(snap.steps) == 1
+    assert len(snap.transitions) == 1
+    assert snap.pending_hitl is not None and snap.pending_hitl.request_id == "h1"
+
+    turn_audit = TurnAuditRecord.model_validate(
+        {"runId": "r1", "conversationUid": "c1", "userId": "u1", "futureAuditField": "ignored"}
+    )
+    assert turn_audit.run_id == "r1"
+
+    tool_audit = ToolAuditRecord.model_validate(
+        {"auditUid": "a1", "runId": "r1", "conversationUid": "c1", "userId": "u1", "toolName": "sql", "futureTool": 9}
+    )
+    assert tool_audit.audit_uid == "a1"

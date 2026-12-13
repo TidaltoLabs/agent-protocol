@@ -7,13 +7,15 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from tidaltolabs.agent_protocol.messages import ProtocolModel
+from tidaltolabs.agent_protocol.messages import PersistedProtocolModel
+from tidaltolabs.agent_protocol.phases import TurnPhase
+from tidaltolabs.agent_protocol.tasks import GuardSource
 
-TurnAuditStatus = Literal["succeeded", "failed", "cancelled", "hitl_paused"]
+TurnAuditStatus = Literal["succeeded", "failed", "cancelled", "hitl_paused", "refused"]
 ToolAuditStatus = Literal["ok", "warn", "error", "cached", "blocked"]
 
 
-class TurnAuditRecord(ProtocolModel):
+class TurnAuditRecord(PersistedProtocolModel):
     """单轮对话与 System 0/1/2 决策控制面遥测审计记录。"""
 
     run_id: str
@@ -37,18 +39,20 @@ class TurnAuditRecord(ProtocolModel):
     provider_id: str | None = None
     system1_ready: bool = False
     guard_verdict: str | None = None
-    guard_source: str | None = None
+    guard_source: GuardSource | None = None
     guard_latency_ms: int = 0
     fast_lane_route: str | None = None
     compacted_layers: list[str] = Field(default_factory=list)
     tripped_scopes: list[str] = Field(default_factory=list)
     error_code: str | None = None
     error_message: str | None = None
+    phase: TurnPhase | None = None
+    transition_count: int = Field(default=0, ge=0)
     telemetry: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
 
 
-class ToolAuditRecord(ProtocolModel):
+class ToolAuditRecord(PersistedProtocolModel):
     """主循环及 Subagent 工具调用、越权拦截与脱敏观测审计记录。"""
 
     audit_uid: str

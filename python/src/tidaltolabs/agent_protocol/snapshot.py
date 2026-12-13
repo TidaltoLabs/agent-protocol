@@ -19,6 +19,7 @@ from tidaltolabs.agent_protocol.events import (
     EvidenceMetaPayload,
     EvidenceTablePayload,
     HitlRequestEventPayload,
+    PhaseChangedPayload,
     RunStartedPayload,
     SseEventFrame,
     StepEndPayload,
@@ -27,7 +28,16 @@ from tidaltolabs.agent_protocol.events import (
     SubagentStepPayload,
     ThinkingDeltaPayload,
 )
-from tidaltolabs.agent_protocol.messages import ProtocolModel
+from tidaltolabs.agent_protocol.messages import PersistedProtocolModel
+from tidaltolabs.agent_protocol.phases import (
+    ALLOWED_TRANSITIONS,
+    TERMINAL_TURN_PHASES,
+    TURN_PHASES,
+    TurnPhase,
+    is_allowed_transition,
+    is_turn_phase,
+    validate_transition,
+)
 from tidaltolabs.agent_protocol.placeholders import (
     strip_dangling_artifact_placeholders,
     strip_dangling_chart_placeholders,
@@ -37,6 +47,24 @@ from tidaltolabs.agent_protocol.tasks import (
     HitlRequestPayload,
     merge_task_record,
 )
+
+__all__ = [
+    "ALLOWED_TRANSITIONS",
+    "CustomArtifactRecord",
+    "SnapshotStepRecord",
+    "SnapshotStepRetryRecord",
+    "SnapshotSubagentStepRecord",
+    "TERMINAL_TURN_PHASES",
+    "TURN_PHASES",
+    "TransitionRecord",
+    "TurnFrameAccumulator",
+    "TurnPhase",
+    "TurnSnapshot",
+    "TurnSnapshotStatus",
+    "is_allowed_transition",
+    "is_turn_phase",
+    "validate_transition",
+]
 
 TurnSnapshotStatus = Literal[
     "idle",
@@ -48,22 +76,8 @@ TurnSnapshotStatus = Literal[
     "error",
 ]
 
-TurnPhase = Literal[
-    "ingress",
-    "route",
-    "reconcile",
-    "call_llm",
-    "act_tools",
-    "exit_gate",
-    "parked_hitl",
-    "finalize",
-    "done",
-    "failed",
-    "cancelled",
-]
 
-
-class TransitionRecord(ProtocolModel):
+class TransitionRecord(PersistedProtocolModel):
     """水平触发状态机跃迁标准记录（供 TurnSnapshot、审计与评测追踪通用）。"""
 
     from_phase: TurnPhase
@@ -74,7 +88,7 @@ class TransitionRecord(ProtocolModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class SnapshotSubagentStepRecord(ProtocolModel):
+class SnapshotSubagentStepRecord(PersistedProtocolModel):
     """快照内嵌的子代理执行步骤记录。"""
 
     step_id: str
@@ -90,7 +104,7 @@ class SnapshotSubagentStepRecord(ProtocolModel):
     args_summary: dict[str, Any] | None = None
 
 
-class SnapshotStepRetryRecord(ProtocolModel):
+class SnapshotStepRetryRecord(PersistedProtocolModel):
     """快照内嵌的工具或护栏自愈重试记录。"""
 
     attempt: int = Field(ge=1)
@@ -100,7 +114,7 @@ class SnapshotStepRetryRecord(ProtocolModel):
     fix_hint: str = ""
 
 
-class SnapshotStepRecord(ProtocolModel):
+class SnapshotStepRecord(PersistedProtocolModel):
     """快照内嵌的主循环步骤卡片记录。"""
 
     step_id: str
@@ -124,7 +138,7 @@ class SnapshotStepRecord(ProtocolModel):
     subagent_steps: list[SnapshotSubagentStepRecord] = Field(default_factory=list)
 
 
-class CustomArtifactRecord(ProtocolModel):
+class CustomArtifactRecord(PersistedProtocolModel):
     """持久化或流式汇总后的开放自定义交付物记录。"""
 
     artifact_id: str
@@ -135,7 +149,7 @@ class CustomArtifactRecord(ProtocolModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class TurnSnapshot(ProtocolModel):
+class TurnSnapshot(PersistedProtocolModel):
     """流式态与历史回放态 100% 同构的单轮对话完整快照。"""
 
     run_id: str = ""
@@ -244,6 +258,8 @@ class TurnFrameAccumulator:
         self._total_ms: int | None = None
         self._total_steps: int | None = None
         self._error: dict[str, Any] | None = None
+        self._phase: TurnPhase | None = None
+        self._transitions: list[TransitionRecord] = []
 
     @property
     def last_seq(self) -> int:
@@ -290,6 +306,22 @@ class TurnFrameAccumulator:
             self._mode = p.mode
             self._status = "streaming"
             self._error = None
+            if self._phase is None:
+                self._phase = "ingress"
+                self._transitions = []
+        elif isinstance(p, PhaseChangedPayload):
+            if not p.is_subagent:
+                self._phase = p.to_phase
+                self._transitions.append(
+                    TransitionRecord(
+                        from_phase=p.from_phase,
+                        to_phase=p.to_phase,
+                        step=p.step,
+                        reason=p.reason,
+                        timestamp_ms=p.timestamp_ms,
+                        metadata=dict(p.metadata),
+                    )
+                )
         elif isinstance(p, ThinkingDeltaPayload):
             if self._status == "idle":
                 self._status = "streaming"
@@ -413,6 +445,8 @@ class TurnFrameAccumulator:
                 self._evidence_meta.update(p.metadata)
         elif isinstance(p, HitlRequestEventPayload):
             self._status = "awaiting_hitl"
+            if self._phase is None or self._phase not in TERMINAL_TURN_PHASES:
+                self._phase = "parked_hitl"
             self._pending_hitl = HitlRequestPayload(
                 request_id=p.request_id,
                 kind=p.kind,
@@ -464,9 +498,29 @@ class TurnFrameAccumulator:
                 self._status = "refused"
             else:
                 self._status = "completed"
+            # 兼容旧流或无 phase_changed 帧场景：从 telemetry 补齐阶段与跃迁轨迹
+            if isinstance(p.telemetry, Mapping):
+                raw_phase = p.telemetry.get("phase")
+                if is_turn_phase(raw_phase) and (self._phase is None or self._phase not in TERMINAL_TURN_PHASES):
+                    self._phase = raw_phase
+                raw_transitions = p.telemetry.get("transitions")
+                if not self._transitions and isinstance(raw_transitions, list):
+                    for item in raw_transitions:
+                        try:
+                            self._transitions.append(TransitionRecord.model_validate(item))
+                        except Exception:
+                            continue
+            if self._phase is None or self._phase not in TERMINAL_TURN_PHASES:
+                if p.finish_reason == "cancelled":
+                    self._phase = "cancelled"
+                elif p.finish_reason in {"hitl_paused", "disambiguation_required"}:
+                    self._phase = "parked_hitl"
+                else:
+                    self._phase = "done"
             self._clean_content = self._compute_clean_content()
         elif isinstance(p, ErrorPayload):
             self._status = "error"
+            self._phase = "failed"
             self._error = {
                 "errorCode": p.error_code,
                 "message": p.message,
@@ -512,4 +566,6 @@ class TurnFrameAccumulator:
             total_ms=self._total_ms,
             total_steps=self._total_steps,
             error=dict(self._error) if self._error is not None else None,
+            phase=self._phase,
+            transitions=list(self._transitions),
         )
