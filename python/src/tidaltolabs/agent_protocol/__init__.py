@@ -58,7 +58,9 @@ from tidaltolabs.agent_protocol.snapshot import (
     SnapshotStepRecord,
     SnapshotStepRetryRecord,
     SnapshotSubagentStepRecord,
+    TransitionRecord,
     TurnFrameAccumulator,
+    TurnPhase,
     TurnSnapshot,
     TurnSnapshotStatus,
 )
@@ -78,7 +80,7 @@ from tidaltolabs.agent_protocol.tasks import (
     normalize_task_status,
 )
 
-__version__ = "0.5.1"
+__version__ = "1.0.0b1"
 
 __all__ = [
     "__version__",
@@ -132,9 +134,11 @@ __all__ = [
     "ToolAuditStatus",
     "ToolCallBlock",
     "ToolResultBlock",
+    "TransitionRecord",
     "TurnAuditRecord",
     "TurnAuditStatus",
     "TurnFrameAccumulator",
+    "TurnPhase",
     "TurnSnapshot",
     "TurnSnapshotStatus",
     "TurnUsage",

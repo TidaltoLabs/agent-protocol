@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [1.0.0-beta.1] - 2026-12-13
+
+### 新增与改进
+- **Level-Triggered 状态机跃迁标准契约**：Python 与 TypeScript 双端同步新增 `TurnPhase`（`ingress` / `route` / `reconcile` / `call_llm` / `act_tools` / `exit_gate` / `parked_hitl` / `finalize` / `done` / `failed` / `cancelled`）与 `TransitionRecord` 跃迁记录模型，并在 `TurnSnapshot` 增量补充可选 `phase` 与 `transitions` 字段（100% 兼容既有 SSE v1 事件帧与快照）；
+- **标准预发布流水线支持**：发版校验脚本与 GitHub Actions Workflow 支持 `vX.Y.Z-(alpha|beta|rc).N`（Python 对应 PEP 440 `1.0.0b1`，npm 自动带 `--tag beta` 发布且标记 GitHub Prerelease）。
+
 ## [0.5.1] - 2026-12-13
 
 ### 新增与改进

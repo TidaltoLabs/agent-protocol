@@ -55,6 +55,8 @@ export type {
   SnapshotStepRecord,
   SnapshotStepRetryRecord,
   SnapshotSubagentStepRecord,
+  TransitionRecord,
+  TurnPhase,
   TurnSnapshot,
   TurnSnapshotStatus
 } from "./snapshot.js";

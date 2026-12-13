@@ -9,6 +9,20 @@ import sys
 
 import tomllib
 
+_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)(?:-(alpha|beta|rc)\.(\d+))?$")
+_PRE_MAP = {"alpha": "a", "beta": "b", "rc": "rc"}
+
+
+def _semver_to_pep440(tag: str) -> str | None:
+    """将标准 SemVer Tag（含 `-alpha.N`/`-beta.N`/`-rc.N`）映射为 Python PEP 440 版本号。"""
+    match = _TAG_RE.fullmatch(tag)
+    if not match:
+        return None
+    base, pre_kind, pre_num = match.groups()
+    if pre_kind is None:
+        return base
+    return f"{base}{_PRE_MAP[pre_kind]}{pre_num}"
+
 
 def main() -> int:
     if len(sys.argv) != 3:
@@ -17,20 +31,27 @@ def main() -> int:
 
     tag = sys.argv[1].strip()
     output_path = pathlib.Path(sys.argv[2])
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        print(f"Invalid release tag format (expected vX.Y.Z): {tag!r}", file=sys.stderr)
+    expected_pep440 = _semver_to_pep440(tag)
+    if expected_pep440 is None:
+        print(
+            f"Invalid release tag format (expected vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N): {tag!r}",
+            file=sys.stderr,
+        )
         return 1
-    expected_version = tag[1:]
+    expected_semver = tag[1:]
 
     py_data = tomllib.loads(pathlib.Path("python/pyproject.toml").read_text(encoding="utf-8"))
     py_ver = str(py_data["project"]["version"]).strip()
-    if py_ver != expected_version:
-        print(f"Python version mismatch: tag={tag!r}, pyproject.toml={py_ver!r}", file=sys.stderr)
+    if py_ver != expected_pep440:
+        print(
+            f"Python version mismatch: tag={tag!r} expects {expected_pep440!r}, pyproject.toml={py_ver!r}",
+            file=sys.stderr,
+        )
         return 1
 
     ts_data = json.loads(pathlib.Path("ts/package.json").read_text(encoding="utf-8"))
     ts_ver = str(ts_data["version"]).strip()
-    if ts_ver != expected_version:
+    if ts_ver != expected_semver:
         print(f"TypeScript version mismatch: tag={tag!r}, package.json={ts_ver!r}", file=sys.stderr)
         return 1
 
@@ -41,18 +62,18 @@ def main() -> int:
 
     changelog = changelog_path.read_text(encoding="utf-8")
     pattern = re.compile(
-        rf"^##\s+\[?{re.escape(expected_version)}\]?.*?\n(.*?)(?=^##\s+|\Z)",
+        rf"^##\s+\[?(?:{re.escape(expected_semver)}|{re.escape(expected_pep440)})\]?.*?\n(.*?)(?=^##\s+|\Z)",
         re.MULTILINE | re.DOTALL,
     )
     match = pattern.search(changelog)
     if not match or not match.group(1).strip():
-        print(f"CHANGELOG.md does not contain a non-empty section for {expected_version}", file=sys.stderr)
+        print(f"CHANGELOG.md does not contain a non-empty section for {expected_semver}", file=sys.stderr)
         return 1
 
-    notes = f"# Release v{expected_version}\n\n{match.group(1).strip()}\n"
+    notes = f"# Release v{expected_semver}\n\n{match.group(1).strip()}\n"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(notes, encoding="utf-8")
-    print(f"Verified dual-runtime release v{expected_version} -> {output_path}")
+    print(f"Verified dual-runtime release v{expected_semver} (py={expected_pep440}) -> {output_path}")
     return 0
 
 

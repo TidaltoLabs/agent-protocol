@@ -13,7 +13,9 @@ import {
   type EvidenceTablePayload,
   type HitlRequestEventPayload,
   type StepStartPayload,
-  type SubagentStepPayload
+  type SubagentStepPayload,
+  type TransitionRecord,
+  type TurnSnapshot
 } from "../src/index.js";
 
 describe("SSE v1 帧解析与序列化", () => {
@@ -271,5 +273,37 @@ describe("SSE v1 帧解析与序列化", () => {
         'event: subagent_step\ndata: {"seq": 11, "parentStepId": "s1", "subagentId": "sub1", "subagentTitle": "子任务", "stepId": "ss2", "status": "ok", "title": "t", "latencyMs": -1}\n\n'
       )
     ).toThrow(ProtocolValidationError);
+  });
+
+  it("1.0.0-beta.1 TurnSnapshot 应支持可选 phase 与 transitions 跃迁记录", () => {
+    const rec: TransitionRecord = {
+      fromPhase: "route",
+      toPhase: "reconcile",
+      step: 1,
+      reason: "initial_route",
+      timestampMs: 100
+    };
+    const snap: TurnSnapshot = {
+      runId: "r_1",
+      conversationUid: "c_1",
+      mode: "default",
+      status: "completed",
+      thinkingText: "",
+      thinkingElapsedMs: 0,
+      content: "ok",
+      cleanContent: "ok",
+      steps: [],
+      charts: [],
+      customArtifacts: [],
+      evidenceTables: [],
+      citations: [],
+      evidenceMeta: {},
+      tasks: [],
+      usage: {},
+      phase: "done",
+      transitions: [rec]
+    };
+    expect(snap.phase).toBe("done");
+    expect(snap.transitions?.[0]?.toPhase).toBe("reconcile");
   });
 });

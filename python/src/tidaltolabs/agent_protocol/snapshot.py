@@ -48,6 +48,31 @@ TurnSnapshotStatus = Literal[
     "error",
 ]
 
+TurnPhase = Literal[
+    "ingress",
+    "route",
+    "reconcile",
+    "call_llm",
+    "act_tools",
+    "exit_gate",
+    "parked_hitl",
+    "finalize",
+    "done",
+    "failed",
+    "cancelled",
+]
+
+
+class TransitionRecord(ProtocolModel):
+    """水平触发状态机跃迁标准记录（供 TurnSnapshot、审计与评测追踪通用）。"""
+
+    from_phase: TurnPhase
+    to_phase: TurnPhase
+    step: int = Field(default=0, ge=0)
+    reason: str = ""
+    timestamp_ms: int | None = Field(default=None, ge=0)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
 
 class SnapshotSubagentStepRecord(ProtocolModel):
     """快照内嵌的子代理执行步骤记录。"""
@@ -138,6 +163,8 @@ class TurnSnapshot(ProtocolModel):
     total_ms: int | None = None
     total_steps: int | None = None
     error: dict[str, Any] | None = None
+    phase: TurnPhase | None = None
+    transitions: list[TransitionRecord] = Field(default_factory=list)
 
 
 def _merge_custom_artifact(

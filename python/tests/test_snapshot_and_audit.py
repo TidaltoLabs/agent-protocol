@@ -7,8 +7,10 @@ from tidaltolabs.agent_protocol import (
     HitlOption,
     HitlRequestPayload,
     ToolAuditRecord,
+    TransitionRecord,
     TurnAuditRecord,
     TurnFrameAccumulator,
+    TurnSnapshot,
     build_sse_frame,
     extract_artifact_placeholders,
     strip_dangling_artifact_placeholders,
@@ -181,3 +183,35 @@ def test_turn_frame_accumulator_and_audit_records() -> None:
     )
     assert turn_audit.model_dump(by_alias=True)["ttftMs"] == 80
     assert tool_audit.model_dump(by_alias=True)["auditUid"] == "aud_1"
+
+
+def test_turn_snapshot_phase_and_transitions_backward_compat() -> None:
+    """验证 1.0.0b1 新增 TurnPhase / TransitionRecord 双向校验及旧快照向后兼容。"""
+    rec = TransitionRecord(
+        from_phase="reconcile",
+        to_phase="call_llm",
+        step=2,
+        reason="tools_ready",
+        timestamp_ms=123456,
+        metadata={"tier": 1},
+    )
+    dumped = rec.model_dump(by_alias=True)
+    assert dumped["fromPhase"] == "reconcile"
+    assert dumped["toPhase"] == "call_llm"
+    assert dumped["timestampMs"] == 123456
+
+    snap = TurnSnapshot.model_validate(
+        {
+            "runId": "r_2",
+            "conversationUid": "c_2",
+            "phase": "done",
+            "transitions": [dumped],
+        }
+    )
+    assert snap.phase == "done"
+    assert len(snap.transitions) == 1
+    assert snap.transitions[0].reason == "tools_ready"
+
+    legacy_snap = TurnSnapshot.model_validate({"runId": "r_legacy"})
+    assert legacy_snap.phase is None
+    assert legacy_snap.transitions == []

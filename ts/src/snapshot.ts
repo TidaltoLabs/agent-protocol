@@ -9,6 +9,28 @@ export type TurnSnapshotStatus =
   | "refused"
   | "error";
 
+export type TurnPhase =
+  | "ingress"
+  | "route"
+  | "reconcile"
+  | "call_llm"
+  | "act_tools"
+  | "exit_gate"
+  | "parked_hitl"
+  | "finalize"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+export interface TransitionRecord {
+  fromPhase: TurnPhase;
+  toPhase: TurnPhase;
+  step: number;
+  reason?: string;
+  timestampMs?: number | null;
+  metadata?: Record<string, unknown>;
+}
+
 export interface SnapshotSubagentStepRecord {
   stepId: string;
   subagentId: string;
@@ -88,4 +110,6 @@ export interface TurnSnapshot {
   totalMs?: number | null;
   totalSteps?: number | null;
   error?: Record<string, unknown> | null;
+  phase?: TurnPhase | null;
+  transitions?: TransitionRecord[];
 }
