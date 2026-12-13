@@ -12,7 +12,8 @@ import {
   type DonePayload,
   type EvidenceTablePayload,
   type HitlRequestEventPayload,
-  type StepStartPayload
+  type StepStartPayload,
+  type SubagentStepPayload
 } from "../src/index.js";
 
 describe("SSE v1 帧解析与序列化", () => {
@@ -240,6 +241,35 @@ describe("SSE v1 帧解析与序列化", () => {
 
     expect(() =>
       parseSseFrame('event: step_start\ndata: {"seq": 3, "stepId": "s3", "toolName": "t", "title": "x", "hidden": "yes"}\n\n')
+    ).toThrow(ProtocolValidationError);
+  });
+
+  it("0.5.1 subagent_step 应支持可选 toolName/latencyMs/ok/errorCode/argsSummary 契约校验", () => {
+    const sse = formatSseFrame("subagent_step", {
+      seq: 10,
+      parentStepId: "s_parent",
+      subagentId: "sub_1",
+      subagentTitle: "数据下钻",
+      stepId: "ss_1",
+      status: "ok",
+      title: "执行检索",
+      toolName: "ws_run_sql",
+      latencyMs: 42,
+      ok: true,
+      errorCode: "",
+      argsSummary: { limit: 5 }
+    } as SubagentStepPayload);
+    const parsed = parseSseFrame(sse);
+    const payload = parsed.payload as SubagentStepPayload;
+    expect(payload.toolName).toBe("ws_run_sql");
+    expect(payload.latencyMs).toBe(42);
+    expect(payload.ok).toBe(true);
+    expect(payload.argsSummary).toEqual({ limit: 5 });
+
+    expect(() =>
+      parseSseFrame(
+        'event: subagent_step\ndata: {"seq": 11, "parentStepId": "s1", "subagentId": "sub1", "subagentTitle": "子任务", "stepId": "ss2", "status": "ok", "title": "t", "latencyMs": -1}\n\n'
+      )
     ).toThrow(ProtocolValidationError);
   });
 });

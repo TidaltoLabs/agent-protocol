@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [0.5.1] - 2026-12-13
+
+### 新增与改进
+- **`TurnSnapshot` / `SnapshotStepRecord` 透传补全**：Python `TurnFrameAccumulator` 与双端 `SnapshotStepRecord` 同步保留 `hidden` 与 `is_meta` / `isMeta` 字段，确保历史快照回放与实时流展示策略 100% 一致；
+- **`SubagentStepPayload` 明细扩展**：Python 与 TypeScript 双端（含 `SnapshotSubagentStepRecord`）新增可选字段 `tool_name` / `toolName`、`latency_ms` / `latencyMs`、`ok`、`error_code` / `errorCode` 与 `args_summary` / `argsSummary`，并支持累加更新不覆盖先前的参数摘要。
+
 ## [0.5.0] - 2026-12-13
 
 ### 新增与改进

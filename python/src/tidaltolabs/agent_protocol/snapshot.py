@@ -58,6 +58,11 @@ class SnapshotSubagentStepRecord(ProtocolModel):
     title: str
     status: Literal["running", "ok", "error", "cached", "blocked"]
     summary: str | None = None
+    tool_name: str | None = None
+    latency_ms: int | None = Field(default=None, ge=0)
+    ok: bool | None = None
+    error_code: str | None = None
+    args_summary: dict[str, Any] | None = None
 
 
 class SnapshotStepRetryRecord(ProtocolModel):
@@ -88,6 +93,8 @@ class SnapshotStepRecord(ProtocolModel):
     args_summary: dict[str, Any] | None = None
     result_summary: dict[str, Any] | None = None
     masked: bool = False
+    hidden: bool = False
+    is_meta: bool = False
     retries: list[SnapshotStepRetryRecord] = Field(default_factory=list)
     subagent_steps: list[SnapshotSubagentStepRecord] = Field(default_factory=list)
 
@@ -236,6 +243,8 @@ class TurnFrameAccumulator:
                 category=defaults.get("category"),
                 status=defaults.get("status", "running"),
                 args_summary=defaults.get("args_summary"),
+                hidden=bool(defaults.get("hidden", False)),
+                is_meta=bool(defaults.get("is_meta", False)),
             )
             self._steps[step_id] = existing
             self._step_order.append(step_id)
@@ -287,6 +296,8 @@ class TurnFrameAccumulator:
                         "phase": p.phase,
                         "category": p.category,
                         "args_summary": p.args_summary,
+                        "hidden": bool(p.hidden),
+                        "is_meta": bool(p.is_meta),
                         "status": "running",
                     }
                 )
@@ -301,6 +312,8 @@ class TurnFrameAccumulator:
                     category=p.category,
                     status="running",
                     args_summary=p.args_summary,
+                    hidden=bool(p.hidden),
+                    is_meta=bool(p.is_meta),
                 )
         elif isinstance(p, StepRetryPayload):
             step = self._ensure_step(p.step_id, status="running")
@@ -330,22 +343,31 @@ class TurnFrameAccumulator:
             )
         elif isinstance(p, SubagentStepPayload):
             step = self._ensure_step(p.parent_step_id, tool_name="subagent", title=p.subagent_title, status="running")
+            subs = list(step.subagent_steps)
+            existing_idx: int | None = None
+            for idx, cur_sub in enumerate(subs):
+                if cur_sub.step_id == p.step_id:
+                    existing_idx = idx
+                    break
+            prev_sub = subs[existing_idx] if existing_idx is not None else None
             sub_item = SnapshotSubagentStepRecord(
                 step_id=p.step_id,
                 subagent_id=p.subagent_id,
                 subagent_title=p.subagent_title,
                 title=p.title,
                 status=p.status,
-                summary=p.summary,
+                summary=p.summary if p.summary is not None else (prev_sub.summary if prev_sub else None),
+                tool_name=p.tool_name if p.tool_name is not None else (prev_sub.tool_name if prev_sub else None),
+                latency_ms=p.latency_ms if p.latency_ms is not None else (prev_sub.latency_ms if prev_sub else None),
+                ok=p.ok if p.ok is not None else (prev_sub.ok if prev_sub else None),
+                error_code=p.error_code if p.error_code is not None else (prev_sub.error_code if prev_sub else None),
+                args_summary=(
+                    p.args_summary if p.args_summary is not None else (prev_sub.args_summary if prev_sub else None)
+                ),
             )
-            subs = list(step.subagent_steps)
-            replaced = False
-            for idx, cur_sub in enumerate(subs):
-                if cur_sub.step_id == p.step_id:
-                    subs[idx] = sub_item
-                    replaced = True
-                    break
-            if not replaced:
+            if existing_idx is not None:
+                subs[existing_idx] = sub_item
+            else:
                 subs.append(sub_item)
             self._steps[p.parent_step_id] = step.model_copy(update={"subagent_steps": subs})
         elif isinstance(p, ChartArtifactPayload):

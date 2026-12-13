@@ -169,6 +169,11 @@ class SubagentStepPayload(_SsePayloadBase):
     status: Literal["running", "ok", "error", "cached", "blocked"]
     title: str
     summary: str | None = None
+    tool_name: str | None = None
+    latency_ms: int | None = Field(default=None, ge=0)
+    ok: bool | None = None
+    error_code: str | None = None
+    args_summary: dict[str, Any] | None = None
 
 
 class ChartArtifactPayload(_SsePayloadBase):

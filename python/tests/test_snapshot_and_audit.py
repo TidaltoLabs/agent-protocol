@@ -58,10 +58,44 @@ def test_turn_frame_accumulator_and_audit_records() -> None:
         build_sse_frame(1, "run_started", {"runId": "r_1", "conversationUid": "c_1", "mode": "data"}),
         build_sse_frame(2, "thinking_delta", {"delta": "分析需求", "elapsedMs": 150, "done": True}),
         build_sse_frame(3, "step_start", {"stepId": "s1", "toolName": "query", "title": "查询"}),
-        build_sse_frame(4, "step_retry", {"stepId": "s1", "attempt": 1, "maxAttempts": 2, "reasonCode": "SQL_LIMIT"}),
-        build_sse_frame(5, "step_end", {"stepId": "s1", "status": "warn", "latencyMs": 40, "masked": True}),
+        build_sse_frame(
+            4,
+            "step_start",
+            {"stepId": "s_meta", "toolName": "expand_tools", "title": "内部扩展", "hidden": True, "isMeta": True},
+        ),
+        build_sse_frame(
+            5,
+            "subagent_step",
+            {
+                "parentStepId": "s1",
+                "subagentId": "sub_1",
+                "subagentTitle": "子调研",
+                "stepId": "ss_1",
+                "status": "running",
+                "title": "子查询",
+                "toolName": "ws_run_sql",
+                "argsSummary": {"limit": 10},
+            },
+        ),
         build_sse_frame(
             6,
+            "subagent_step",
+            {
+                "parentStepId": "s1",
+                "subagentId": "sub_1",
+                "subagentTitle": "子调研",
+                "stepId": "ss_1",
+                "status": "ok",
+                "title": "子查询",
+                "latencyMs": 28,
+                "ok": True,
+                "summary": "命中 3 行",
+            },
+        ),
+        build_sse_frame(7, "step_retry", {"stepId": "s1", "attempt": 1, "maxAttempts": 2, "reasonCode": "SQL_LIMIT"}),
+        build_sse_frame(8, "step_end", {"stepId": "s1", "status": "warn", "latencyMs": 40, "masked": True}),
+        build_sse_frame(
+            9,
             "custom_artifact",
             {
                 "artifactId": "cv_1",
@@ -72,7 +106,7 @@ def test_turn_frame_accumulator_and_audit_records() -> None:
             },
         ),
         build_sse_frame(
-            7,
+            10,
             "custom_artifact",
             {
                 "artifactId": "cv_1",
@@ -82,15 +116,15 @@ def test_turn_frame_accumulator_and_audit_records() -> None:
                 "data": {"items": ["B"], "summary": "+二段"},
             },
         ),
-        build_sse_frame(8, "content_delta", {"delta": "旧独白"}),
-        build_sse_frame(9, "content_reset", {"reason": "rewrite"}),
+        build_sse_frame(11, "content_delta", {"delta": "旧独白"}),
+        build_sse_frame(12, "content_reset", {"reason": "rewrite"}),
         build_sse_frame(
-            10,
+            13,
             "content_delta",
             {"delta": "见画布：\n[[artifact:canvas:cv_1]]\n[[chart:missing]]"},
         ),
         build_sse_frame(
-            11,
+            14,
             "done",
             {"finishReason": "stop", "usage": {"totalTokens": 120}, "totalMs": 300, "totalSteps": 1},
         ),
@@ -105,7 +139,15 @@ def test_turn_frame_accumulator_and_audit_records() -> None:
     assert snap.thinking_elapsed_ms == 150
     assert snap.steps[0].status == "warn"
     assert snap.steps[0].masked is True
+    assert snap.steps[0].hidden is False
+    assert snap.steps[0].is_meta is False
     assert snap.steps[0].retries[0].reason_code == "SQL_LIMIT"
+    assert snap.steps[0].subagent_steps[0].tool_name == "ws_run_sql"
+    assert snap.steps[0].subagent_steps[0].latency_ms == 28
+    assert snap.steps[0].subagent_steps[0].ok is True
+    assert snap.steps[0].subagent_steps[0].args_summary == {"limit": 10}
+    assert snap.steps[1].hidden is True
+    assert snap.steps[1].is_meta is True
     assert snap.custom_artifacts[0].data["items"] == ["A", "B"]
     assert snap.custom_artifacts[0].data["summary"] == "首段+二段"
     assert "[[artifact:canvas:cv_1]]" in snap.clean_content

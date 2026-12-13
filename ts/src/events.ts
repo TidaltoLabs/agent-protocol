@@ -116,6 +116,11 @@ export interface SubagentStepPayload extends SsePayloadBase {
   status: "running" | "ok" | "error" | "cached" | "blocked";
   title: string;
   summary?: string | null;
+  toolName?: string | null;
+  latencyMs?: number | null;
+  ok?: boolean | null;
+  errorCode?: string | null;
+  argsSummary?: Record<string, unknown> | null;
 }
 
 export interface ChartArtifactPayload extends SsePayloadBase {
@@ -340,6 +345,33 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
           "INVALID_JSON_PAYLOAD",
           `非法 subagent_step.status: ${String(rec.status)}`
         );
+      }
+      if (rec.toolName === undefined && rec.tool_name !== undefined) {
+        rec.toolName = rec.tool_name;
+      }
+      if (rec.latencyMs === undefined && rec.latency_ms !== undefined) {
+        rec.latencyMs = rec.latency_ms;
+      }
+      if (rec.errorCode === undefined && rec.error_code !== undefined) {
+        rec.errorCode = rec.error_code;
+      }
+      if (rec.argsSummary === undefined && rec.args_summary !== undefined) {
+        rec.argsSummary = rec.args_summary;
+      }
+      if (rec.toolName !== undefined && rec.toolName !== null) {
+        assertString(rec, "toolName", false);
+      }
+      if (rec.latencyMs !== undefined && rec.latencyMs !== null) {
+        assertNonNegNumber(rec, "latencyMs");
+      }
+      if (rec.ok !== undefined && rec.ok !== null && typeof rec.ok !== "boolean") {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "subagent_step.ok 必须为布尔值");
+      }
+      if (rec.errorCode !== undefined && rec.errorCode !== null) {
+        assertString(rec, "errorCode", true);
+      }
+      if (rec.argsSummary !== undefined && rec.argsSummary !== null) {
+        assertPlainObject(rec.argsSummary, "argsSummary");
       }
       break;
     case "chart":
