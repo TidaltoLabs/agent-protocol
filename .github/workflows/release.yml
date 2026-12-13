@@ -51,7 +51,7 @@ jobs:
           uv build
           uv run --with twine twine check dist/*
           WHEEL_PATH=$(ls dist/*.whl | head -n 1)
-          uv run --isolated --no-project --with "$WHEEL_PATH" python -c "import tidaltolabs.agent_protocol as pkg; print(pkg.__version__)"
+          uv run --isolated --no-project --refresh --with "$WHEEL_PATH" python -c "import tidaltolabs.agent_protocol as pkg; print(pkg.__version__)"
       - name: Verify and pack TypeScript package
         working-directory: ts
         run: |
@@ -94,6 +94,7 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
+          attestations: true
           skip-existing: true
 
   publish-testpypi:
@@ -113,6 +114,7 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
+          attestations: true
           repository-url: https://test.pypi.org/legacy/
 
   publish-npm:
