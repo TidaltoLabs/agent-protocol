@@ -11,7 +11,8 @@ import {
   type CustomArtifactPayload,
   type DonePayload,
   type EvidenceTablePayload,
-  type HitlRequestEventPayload
+  type HitlRequestEventPayload,
+  type StepStartPayload
 } from "../src/index.js";
 
 describe("SSE v1 帧解析与序列化", () => {
@@ -216,5 +217,29 @@ describe("SSE v1 帧解析与序列化", () => {
     );
     expect((formHitl.payload as HitlRequestEventPayload).multiSelect).toBe(true);
     expect((formHitl.payload as HitlRequestEventPayload).fields).toHaveLength(1);
+  });
+
+  it("0.5.0 step_start 应支持 hidden 与 isMeta/is_meta 契约校验", () => {
+    const sse = formatSseFrame("step_start", {
+      seq: 1,
+      stepId: "s_meta",
+      toolName: "expand_tool_access",
+      title: "扩展工具集",
+      hidden: true,
+      isMeta: true
+    } as StepStartPayload);
+    const parsed = parseSseFrame(sse);
+    const payload = parsed.payload as StepStartPayload;
+    expect(payload.hidden).toBe(true);
+    expect(payload.isMeta).toBe(true);
+
+    const snakeParsed = parseSseFrame(
+      'event: step_start\ndata: {"seq": 2, "stepId": "s_meta_2", "toolName": "search_tools", "title": "检索工具", "hidden": true, "is_meta": true}\n\n'
+    );
+    expect((snakeParsed.payload as StepStartPayload).isMeta).toBe(true);
+
+    expect(() =>
+      parseSseFrame('event: step_start\ndata: {"seq": 3, "stepId": "s3", "toolName": "t", "title": "x", "hidden": "yes"}\n\n')
+    ).toThrow(ProtocolValidationError);
   });
 });

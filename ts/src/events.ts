@@ -80,6 +80,8 @@ export interface StepStartPayload extends SsePayloadBase {
   parentStepId?: string | null;
   subagentId?: string | null;
   subagentTitle?: string | null;
+  hidden?: boolean;
+  isMeta?: boolean;
 }
 
 export interface StepRetryPayload extends SsePayloadBase {
@@ -295,6 +297,20 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       assertString(rec, "stepId", false);
       assertString(rec, "toolName", false);
       assertString(rec, "title", false);
+      if (rec.isMeta === undefined && rec.is_meta !== undefined) {
+        rec.isMeta = Boolean(rec.is_meta);
+        delete rec.is_meta;
+      }
+      if (rec.hidden !== undefined) {
+        if (typeof rec.hidden !== "boolean") {
+          throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "step_start.hidden 必须为布尔值");
+        }
+      }
+      if (rec.isMeta !== undefined) {
+        if (typeof rec.isMeta !== "boolean") {
+          throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "step_start.isMeta 必须为布尔值");
+        }
+      }
       break;
     case "step_retry":
       assertString(rec, "stepId", false);

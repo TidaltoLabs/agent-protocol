@@ -13,6 +13,7 @@ from tidaltolabs.agent_protocol import (
     DonePayload,
     EvidenceTablePayload,
     ProtocolValidationError,
+    StepStartPayload,
     build_sse_frame,
     format_sse_frame,
     parse_sse_frame,
@@ -190,3 +191,27 @@ def test_build_sse_frame_to_sse_and_v030_fields() -> None:
         build_sse_frame(0, "content_delta", {"delta": "x"})
     with pytest.raises(ProtocolValidationError):
         build_sse_frame(1, "bad_event", {"delta": "x"})
+
+
+def test_step_start_hidden_and_is_meta_contract() -> None:
+    """验证 StepStartPayload 的 hidden 与 is_meta/isMeta 默认值、解析与 camelCase 往返。"""
+    plain = build_sse_frame(1, "step_start", {"stepId": "s1", "toolName": "query", "title": "查询"})
+    assert isinstance(plain.payload, StepStartPayload)
+    assert plain.payload.hidden is False
+    assert plain.payload.is_meta is False
+
+    meta_frame = build_sse_frame(
+        2,
+        "step_start",
+        {"stepId": "s2", "toolName": "expand", "title": "扩展工具", "hidden": True, "is_meta": True},
+    )
+    assert isinstance(meta_frame.payload, StepStartPayload)
+    assert meta_frame.payload.hidden is True
+    assert meta_frame.payload.is_meta is True
+    sse_text = meta_frame.to_sse()
+    assert '"hidden": true' in sse_text
+    assert '"isMeta": true' in sse_text
+    parsed = parse_sse_frame(sse_text)
+    assert isinstance(parsed.payload, StepStartPayload)
+    assert parsed.payload.hidden is True
+    assert parsed.payload.is_meta is True

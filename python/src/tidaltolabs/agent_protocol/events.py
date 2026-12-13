@@ -127,6 +127,8 @@ class StepStartPayload(_SsePayloadBase):
     parent_step_id: str | None = None
     subagent_id: str | None = None
     subagent_title: str | None = None
+    hidden: bool = False
+    is_meta: bool = False
 
 
 class StepRetryPayload(_SsePayloadBase):
