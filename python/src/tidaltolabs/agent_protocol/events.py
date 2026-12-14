@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 from pydantic.alias_generators import to_camel
 
 from tidaltolabs.agent_protocol.errors import ProtocolValidationError
@@ -76,9 +76,6 @@ class SsePayloadBase(BaseModel):
     seq: StrictInt = Field(ge=1)
 
 
-_SsePayloadBase = SsePayloadBase
-
-
 def _reject_wire_snake_case(data: Mapping[str, Any], model_cls: type[BaseModel], context: str) -> None:
     """校验 SSE 线缆 JSON 仅使用 camelCase 字段名，禁止出现 snake_case 别名。"""
     for fname, finfo in model_cls.model_fields.items():
@@ -90,28 +87,40 @@ def _reject_wire_snake_case(data: Mapping[str, Any], model_cls: type[BaseModel],
             )
 
 
-def _validate_wire_nested_camel(event_name: str, parsed: Mapping[str, Any]) -> None:
-    """递归校验常见嵌套协议子模型在线缆 JSON 中同样遵守严格 camelCase。"""
+def _reject_conflicting_aliases(data: Mapping[str, Any], model_cls: type[BaseModel], context: str) -> None:
+    """禁止在同一输入字典中同时传入同一协议字段的 snake_case 与 camelCase 键，防止 extra='allow' 泄露旧名。"""
+    for fname, finfo in model_cls.model_fields.items():
+        alias = finfo.alias
+        if alias and alias != fname and fname in data and alias in data:
+            raise ProtocolValidationError(
+                "INVALID_JSON_PAYLOAD",
+                f"{context} 负载存在冲突别名字段: {fname} 与 {alias} 不能同时出现",
+            )
+
+
+def _validate_wire_nested_camel(event_name: str, parsed: Mapping[str, Any], *, conflict_only: bool = False) -> None:
+    """递归校验常见嵌套协议子模型遵守命名契约。"""
+    checker = _reject_conflicting_aliases if conflict_only else _reject_wire_snake_case
     if event_name == "hitl_request":
         options = parsed.get("options")
         if isinstance(options, list):
             for idx, opt in enumerate(options):
                 if isinstance(opt, Mapping):
-                    _reject_wire_snake_case(opt, HitlOption, f"hitl_request.options[{idx}]")
+                    checker(opt, HitlOption, f"hitl_request.options[{idx}]")
         fields = parsed.get("fields")
         if isinstance(fields, list):
             for idx, fld in enumerate(fields):
                 if isinstance(fld, Mapping):
-                    _reject_wire_snake_case(fld, HitlFormField, f"hitl_request.fields[{idx}]")
+                    checker(fld, HitlFormField, f"hitl_request.fields[{idx}]")
                     sub_opts = fld.get("options")
                     if isinstance(sub_opts, list):
                         for oidx, opt in enumerate(sub_opts):
                             if isinstance(opt, Mapping):
-                                _reject_wire_snake_case(opt, HitlOption, f"hitl_request.fields[{idx}].options[{oidx}]")
+                                checker(opt, HitlOption, f"hitl_request.fields[{idx}].options[{oidx}]")
     elif event_name == "async_task_updated":
         artifact = parsed.get("artifact")
         if isinstance(artifact, Mapping):
-            _reject_wire_snake_case(artifact, ArtifactRef, "async_task_updated.artifact")
+            checker(artifact, ArtifactRef, "async_task_updated.artifact")
 
 
 class RunStartedPayload(SsePayloadBase):
@@ -365,7 +374,7 @@ SseEventPayload = (
     | ErrorPayload
 )
 
-_PAYLOAD_MODELS: dict[str, type[_SsePayloadBase]] = {
+_PAYLOAD_MODELS: dict[str, type[SsePayloadBase]] = {
     "run_started": RunStartedPayload,
     "thinking_delta": ThinkingDeltaPayload,
     "content_delta": ContentDeltaPayload,
@@ -397,6 +406,18 @@ class SseEventFrame(BaseModel):
     seq: StrictInt = Field(ge=1)
     payload: SseEventPayload
 
+    @model_validator(mode="after")
+    def _validate_event_payload_alignment(self) -> SseEventFrame:
+        """强制校验 payload 运行时类型与 event 匹配，且 payload.seq 与帧 seq 一致。"""
+        expected_cls = _PAYLOAD_MODELS[self.event]
+        if not isinstance(self.payload, expected_cls):
+            raise ValueError(
+                f"事件 {self.event!r} 需要 {expected_cls.__name__} 负载，实际收到 {type(self.payload).__name__}"
+            )
+        if self.payload.seq != self.seq:
+            raise ValueError(f"SseEventFrame.seq ({self.seq}) 与 payload.seq ({self.payload.seq}) 不一致")
+        return self
+
     def to_sse(self) -> str:
         """零中间字符串往返直接输出标准 SSE v1 文本帧（附带 `id:`）。"""
         dumped = self.payload.model_dump(by_alias=True, exclude_none=True)
@@ -411,16 +432,19 @@ def build_sse_frame(seq: int, event_name: str, payload: Mapping[str, Any] | Base
     if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
         raise ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段")
 
+    model_cls = _PAYLOAD_MODELS[event_name]
     if isinstance(payload, BaseModel):
         raw_dict = payload.model_dump(by_alias=True, exclude_none=True)
     elif isinstance(payload, Mapping):
         raw_dict = dict(payload)
+        _reject_conflicting_aliases(raw_dict, model_cls, event_name)
+        _validate_wire_nested_camel(event_name, raw_dict, conflict_only=True)
     else:
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "payload 必须为 Mapping 或 BaseModel")
     raw_dict["seq"] = seq
 
     try:
-        validated = _PAYLOAD_MODELS[event_name].model_validate(raw_dict)
+        validated = model_cls.model_validate(raw_dict)
     except ValidationError as exc:
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE 事件负载校验失败: {exc}") from exc
 
@@ -483,10 +507,13 @@ def format_sse_frame(event_name: str, payload: Mapping[str, Any] | BaseModel) ->
     if event_name not in ALLOWED_EVENTS:
         raise ProtocolValidationError("UNKNOWN_EVENT_TYPE", f"未登记的 SSE 事件类型: {event_name!r}")
 
+    model_cls = _PAYLOAD_MODELS[event_name]
     if isinstance(payload, BaseModel):
         raw_dict = payload.model_dump(by_alias=True, exclude_none=True)
     elif isinstance(payload, Mapping):
         raw_dict = dict(payload)
+        _reject_conflicting_aliases(raw_dict, model_cls, event_name)
+        _validate_wire_nested_camel(event_name, raw_dict, conflict_only=True)
     else:
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "payload 必须为 Mapping 或 BaseModel")
 
@@ -496,7 +523,7 @@ def format_sse_frame(event_name: str, payload: Mapping[str, Any] | BaseModel) ->
 
     # 通过强类型模型二次校验，保证序列化输出满足契约，并统一抛 ProtocolValidationError
     try:
-        validated = _PAYLOAD_MODELS[event_name].model_validate(raw_dict)
+        validated = model_cls.model_validate(raw_dict)
     except ValidationError as exc:
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE 负载校验失败: {exc}") from exc
     dumped = validated.model_dump(by_alias=True, exclude_none=True)

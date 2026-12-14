@@ -83,7 +83,7 @@ class ArtifactRef(PersistedProtocolModel):
     artifact_uid: str
     filename: str
     mime_type: str
-    size_bytes: int
+    size_bytes: StrictInt = Field(ge=0)
     storage_key: str
     expires_at: datetime | None = None
     download_url: str | None = None
@@ -237,7 +237,11 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
 
     merged: dict[str, Any] = {
         "task_uid": task_uid,
-        "task_type": _pick_non_empty_str(raw_task_type, prev.task_type if prev else None, "async_job"),
+        "task_type": (
+            (prev.task_type if prev else "async_job")
+            if late_active_ignored
+            else _pick_non_empty_str(raw_task_type, prev.task_type if prev else None, "async_job")
+        ),
         "title": (
             (prev.title if prev else task_uid)
             if late_active_ignored
@@ -250,9 +254,21 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
             else (raw_stage if raw_stage is not _MISSING and raw_stage is not None else (prev.stage if prev else None))
         ),
         "progress_pct": pct,
-        "conversation_uid": _pick_non_empty_str(raw_conv_uid, prev.conversation_uid if prev else None, None),
-        "owner_id": _pick_non_empty_str(raw_owner_id, prev.owner_id if prev else None, None),
-        "worker_id": _pick_non_empty_str(raw_worker_id, prev.worker_id if prev else None, None),
+        "conversation_uid": (
+            (prev.conversation_uid if prev else None)
+            if late_active_ignored
+            else _pick_non_empty_str(raw_conv_uid, prev.conversation_uid if prev else None, None)
+        ),
+        "owner_id": (
+            (prev.owner_id if prev else None)
+            if late_active_ignored
+            else _pick_non_empty_str(raw_owner_id, prev.owner_id if prev else None, None)
+        ),
+        "worker_id": (
+            (prev.worker_id if prev else None)
+            if late_active_ignored
+            else _pick_non_empty_str(raw_worker_id, prev.worker_id if prev else None, None)
+        ),
         "artifact": (
             (prev.artifact if prev else None)
             if late_active_ignored
@@ -272,7 +288,11 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
                 else (prev.error_message if prev else None)
             )
         ),
-        "created_at": _pick_non_empty_str(raw_created_at, prev.created_at if prev else None, None),
+        "created_at": (
+            (prev.created_at if prev else None)
+            if late_active_ignored
+            else _pick_non_empty_str(raw_created_at, prev.created_at if prev else None, None)
+        ),
         "updated_at": (
             (prev.updated_at if prev else None)
             if late_active_ignored

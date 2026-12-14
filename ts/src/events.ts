@@ -349,19 +349,110 @@ function assertStringArray(val: unknown, field: string): void {
   }
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+const WIRE_FORBIDDEN_SNAKE_KEYS: Record<SseEventType, readonly string[]> = {
+  run_started: ["run_id", "conversation_uid", "resumed_from_seq"],
+  thinking_delta: ["step_id", "elapsed_ms"],
+  content_delta: [],
+  content_reset: [],
+  context_compacted: ["before_tokens", "after_tokens", "kept_messages"],
+  step_start: [
+    "step_id",
+    "tool_name",
+    "step_index",
+    "tool_call_id",
+    "args_summary",
+    "parent_step_id",
+    "subagent_id",
+    "subagent_title",
+    "is_meta"
+  ],
+  step_retry: ["step_id", "max_attempts", "reason_code", "reason_text", "fix_hint"],
+  step_end: [
+    "step_id",
+    "latency_ms",
+    "error_code",
+    "tool_call_id",
+    "result_summary",
+    "parent_step_id",
+    "subagent_id",
+    "subagent_title"
+  ],
+  subagent_step: [
+    "parent_step_id",
+    "subagent_id",
+    "subagent_title",
+    "step_id",
+    "tool_name",
+    "latency_ms",
+    "error_code",
+    "args_summary"
+  ],
+  chart: ["chart_id", "chart_type", "diagram_code"],
+  custom_artifact: ["artifact_id", "artifact_type", "schema_version"],
+  evidence_table: [
+    "table_id",
+    "total_rows",
+    "export_ticket",
+    "scope_code",
+    "scope_name",
+    "masked_columns"
+  ],
+  evidence_meta: ["sql_trace"],
+  hitl_request: [
+    "request_id",
+    "entity_type",
+    "multi_select",
+    "initial_values",
+    "submit_label",
+    "allow_custom_input",
+    "custom_input_label",
+    "custom_input_placeholder"
+  ],
+  async_task_created: ["task_uid", "task_type", "summary_payload"],
+  async_task_updated: ["task_uid", "progress_pct", "error_message"],
+  phase_changed: ["from_phase", "to_phase", "is_subagent", "subagent_id", "timestamp_ms"],
+  done: ["finish_reason", "reason_detail", "total_ms", "total_steps", "audit_id"],
+  error: ["error_code"]
+};
+
+const HITL_FIELD_FORBIDDEN_SNAKE_KEYS = ["field_type", "default_value", "allow_custom"] as const;
+const ARTIFACT_REF_FORBIDDEN_SNAKE_KEYS = [
+  "artifact_uid",
+  "mime_type",
+  "size_bytes",
+  "storage_key",
+  "expires_at",
+  "download_url"
+] as const;
+
+function rejectWireSnakeKeys(
+  rec: Record<string, unknown>,
+  forbiddenKeys: readonly string[],
+  context: string
+): void {
+  for (const k of forbiddenKeys) {
+    if (Object.prototype.hasOwnProperty.call(rec, k)) {
+      throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 线缆负载禁止使用 snake_case 字段: ${k}`);
+    }
+  }
+}
+
 function validateHitlOption(opt: unknown, context: string): Record<string, unknown> {
   assertPlainObject(opt, context);
   const item = opt as Record<string, unknown>;
   assertString(item, "id", false);
   assertString(item, "label", true);
   assertOptionalString(item, "description", context, true);
-  if (item.metadata !== undefined) {
+  if (item.metadata !== undefined && item.metadata !== null) {
     assertPlainObject(item.metadata, `${context}.metadata`);
   }
   return item;
 }
 
 function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<string, unknown>): SseEventPayload {
+  rejectWireSnakeKeys(raw, WIRE_FORBIDDEN_SNAKE_KEYS[eventName], eventName);
   const rec: Record<string, unknown> = { ...raw };
   switch (eventName) {
     case "run_started":
@@ -501,6 +592,15 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       if (!Array.isArray(rec.rows)) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "evidence_table 必须包含数组 columns 与 rows");
       }
+      for (let i = 0; i < rec.rows.length; i += 1) {
+        const row = rec.rows[i];
+        if (!row || typeof row !== "object") {
+          throw new ProtocolValidationError(
+            "INVALID_JSON_PAYLOAD",
+            `evidence_table.rows[${i}] 必须为对象或数组`
+          );
+        }
+      }
       assertNonNegInteger(rec, "totalRows");
       assertOptionalBoolean(rec, "truncated", "evidence_table");
       assertOptionalString(rec, "exportTicket", "evidence_table", true);
@@ -512,8 +612,13 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       break;
     }
     case "evidence_meta":
-      if (rec.citations !== undefined && !Array.isArray(rec.citations)) {
-        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "evidence_meta.citations 必须为数组");
+      if (rec.citations !== undefined) {
+        if (!Array.isArray(rec.citations)) {
+          throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "evidence_meta.citations 必须为数组");
+        }
+        for (let i = 0; i < rec.citations.length; i += 1) {
+          assertPlainObject(rec.citations[i], `evidence_meta.citations[${i}]`);
+        }
       }
       assertOptionalPlainObject(rec, "sqlTrace", "evidence_meta");
       if (rec.metadata !== undefined) {
@@ -542,16 +647,18 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
           if (!item || typeof item !== "object" || Array.isArray(item)) {
             throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.fields 成员必须为对象");
           }
-          const f = item as Record<string, unknown>;
+          const rawField = item as Record<string, unknown>;
+          rejectWireSnakeKeys(rawField, HITL_FIELD_FORBIDDEN_SNAKE_KEYS, `hitl_request.fields[${idx}]`);
+          const f: Record<string, unknown> = { ...rawField };
           assertString(f, "name", true);
           assertString(f, "label", true);
-          if (f.fieldType !== undefined) {
-            if (typeof f.fieldType !== "string" || !HITL_FIELD_TYPES.has(f.fieldType)) {
-              throw new ProtocolValidationError(
-                "INVALID_JSON_PAYLOAD",
-                `非法 hitl_request.fields[${idx}].fieldType: ${String(f.fieldType)}`
-              );
-            }
+          if (f.fieldType === undefined) {
+            f.fieldType = "text";
+          } else if (typeof f.fieldType !== "string" || !HITL_FIELD_TYPES.has(f.fieldType)) {
+            throw new ProtocolValidationError(
+              "INVALID_JSON_PAYLOAD",
+              `非法 hitl_request.fields[${idx}].fieldType: ${String(f.fieldType)}`
+            );
           }
           assertOptionalBoolean(f, "required", "hitl_request.fields[]");
           assertOptionalBoolean(f, "allowCustom", "hitl_request.fields[]");
@@ -564,7 +671,9 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
                 `hitl_request.fields[${idx}].options 必须为数组`
               );
             }
-            f.options.forEach((opt, oidx) => validateHitlOption(opt, `hitl_request.fields[${idx}].options[${oidx}]`));
+            f.options = f.options.map((opt, oidx) =>
+              validateHitlOption(opt, `hitl_request.fields[${idx}].options[${oidx}]`)
+            );
           }
           return f;
         });
@@ -622,12 +731,22 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       if (rec.artifact !== undefined && rec.artifact !== null) {
         assertPlainObject(rec.artifact, "async_task_updated.artifact");
         const art = rec.artifact as Record<string, unknown>;
+        rejectWireSnakeKeys(art, ARTIFACT_REF_FORBIDDEN_SNAKE_KEYS, "async_task_updated.artifact");
         assertString(art, "artifactUid", true);
         assertString(art, "filename", true);
         assertString(art, "mimeType", true);
         assertNonNegInteger(art, "sizeBytes");
         assertString(art, "storageKey", true);
         assertOptionalString(art, "expiresAt", "async_task_updated.artifact", true);
+        if (typeof art.expiresAt === "string") {
+          const expStr = art.expiresAt.trim();
+          if (!ISO_DATE_RE.test(expStr) || Number.isNaN(Date.parse(expStr))) {
+            throw new ProtocolValidationError(
+              "INVALID_JSON_PAYLOAD",
+              `async_task_updated.artifact.expiresAt 必须为合法 ISO-8601 时间字符串: ${art.expiresAt}`
+            );
+          }
+        }
         assertOptionalString(art, "downloadUrl", "async_task_updated.artifact", true);
       }
       assertOptionalString(rec, "errorMessage", "async_task_updated", true);
@@ -683,21 +802,50 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
   return rec as SseEventPayload;
 }
 
-function stripNullishObjectProps(val: unknown): unknown {
-  if (Array.isArray(val)) {
-    return val.map((item) => (item && typeof item === "object" && !Array.isArray(item) ? stripNullishObjectProps(item) : item));
-  }
-  if (!val || typeof val !== "object") {
-    return val;
-  }
+function omitNullishTopLevel(obj: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-    if (v === undefined || v === null) {
-      continue;
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined && v !== null) {
+      out[k] = v;
     }
-    out[k] = stripNullishObjectProps(v);
   }
   return out;
+}
+
+/**
+ * 仅清理协议顶层及显式协议子模型（HitlOption/HitlFormField/ArtifactRef）自身的 null/undefined 可选键，
+ * 绝不递归删除自由业务字典（如 evidence_table.rows / chart.option / custom_artifact.data）中的 null 值。
+ */
+function stripProtocolNullishProps(eventName: SseEventType, validated: SseEventPayload): Record<string, unknown> {
+  const top = omitNullishTopLevel(validated as unknown as Record<string, unknown>);
+  if (eventName === "hitl_request") {
+    if (Array.isArray(top.options)) {
+      top.options = top.options.map((opt) =>
+        opt && typeof opt === "object" && !Array.isArray(opt)
+          ? omitNullishTopLevel(opt as Record<string, unknown>)
+          : opt
+      );
+    }
+    if (Array.isArray(top.fields)) {
+      top.fields = top.fields.map((fld) => {
+        if (!fld || typeof fld !== "object" || Array.isArray(fld)) return fld;
+        const cleanField = omitNullishTopLevel(fld as Record<string, unknown>);
+        if (Array.isArray(cleanField.options)) {
+          cleanField.options = cleanField.options.map((opt) =>
+            opt && typeof opt === "object" && !Array.isArray(opt)
+              ? omitNullishTopLevel(opt as Record<string, unknown>)
+              : opt
+          );
+        }
+        return cleanField;
+      });
+    }
+  } else if (eventName === "async_task_updated") {
+    if (top.artifact && typeof top.artifact === "object" && !Array.isArray(top.artifact)) {
+      top.artifact = omitNullishTopLevel(top.artifact as Record<string, unknown>);
+    }
+  }
+  return top;
 }
 
 /**
@@ -795,9 +943,13 @@ export function formatSseFrame(eventName: SseEventType, payload: SsePayloadBase)
   if (!ALLOWED_EVENT_SET.has(eventName)) {
     throw new ProtocolValidationError("UNKNOWN_EVENT_TYPE", `未登记的 SSE 事件类型: ${eventName}`);
   }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "payload 必须为非空对象");
+  }
   if (typeof payload.seq !== "number" || !Number.isInteger(payload.seq) || payload.seq < 1) {
     throw new ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段");
   }
-  const normalized = stripNullishObjectProps(normalizeAndValidateEventRecord(eventName, payload as Record<string, unknown>));
+  const validated = normalizeAndValidateEventRecord(eventName, payload as Record<string, unknown>);
+  const normalized = stripProtocolNullishProps(eventName, validated);
   return `id: ${payload.seq}\nevent: ${eventName}\ndata: ${JSON.stringify(normalized)}\n\n`;
 }

@@ -263,6 +263,7 @@ class TurnFrameAccumulator:
         self._error: dict[str, Any] | None = None
         self._phase: TurnPhase | None = None
         self._transitions: list[TransitionRecord] = []
+        self._terminal_frame_seen: bool = False
 
     @property
     def last_seq(self) -> int:
@@ -329,6 +330,11 @@ class TurnFrameAccumulator:
             self._last_seq = frame.seq
         self._frame_count += 1
         p = frame.payload
+        # 终态单调保护：一旦收到 done/error 终态帧，忽略除异步任务账本更新外的迟到帧，防止篡改终态快照与内容
+        if self._terminal_frame_seen and not isinstance(
+            p, (AsyncTaskCreatedPayload, AsyncTaskUpdatedPayload)
+        ):
+            return
         if self._status == "idle" and not isinstance(p, (HitlRequestEventPayload, DonePayload, ErrorPayload)):
             self._status = "streaming"
 
@@ -560,8 +566,9 @@ class TurnFrameAccumulator:
                     self._phase = "parked_hitl"
                 else:
                     self._phase = "done"
-            self._finalize_running_steps("error" if self._status == "error" else "warn")
+            self._finalize_running_steps("warn")
             self._clean_content = self._compute_clean_content()
+            self._terminal_frame_seen = True
         elif isinstance(p, ErrorPayload):
             self._status = "error"
             if self._phase not in TERMINAL_TURN_PHASES:
@@ -572,6 +579,7 @@ class TurnFrameAccumulator:
                 "retryable": p.retryable,
             }
             self._finalize_running_steps("error")
+            self._terminal_frame_seen = True
 
     def _compute_clean_content(self) -> str:
         raw = self.content_text

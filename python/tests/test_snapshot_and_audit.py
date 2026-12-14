@@ -396,3 +396,49 @@ def test_b6_rc_accumulator_monotonicity_and_task_freeze() -> None:
 
     with pytest.raises(ValueError, match="progressPct"):
         merge_task_record(None, {"taskUid": "tsk_bad", "status": "running", "progressPct": 120})
+
+    # done 进入终态后，迟到 content_delta / hitl_request 不得篡改终态快照内容或状态
+    acc.apply(build_sse_frame(6, "content_delta", {"delta": "迟到正文"}))
+    acc.apply(
+        build_sse_frame(
+            7,
+            "hitl_request",
+            {"requestId": "late_r", "kind": "approval", "prompt": "late"},
+        )
+    )
+    snap_after = acc.to_snapshot()
+    assert snap_after.status == "completed"
+    assert snap_after.content == ""
+    assert snap_after.pending_hitl is None
+
+    # merge_task_record 终态冻结全部 5 个元信息字段
+    t_full = merge_task_record(
+        None,
+        {
+            "taskUid": "t_meta",
+            "taskType": "pdf",
+            "title": "导出",
+            "status": "succeeded",
+            "conversationUid": "c_orig",
+            "ownerId": "u_orig",
+            "workerId": "w_orig",
+            "createdAt": "2026-12-14T08:00:00Z",
+        },
+    )
+    t_late = merge_task_record(
+        t_full,
+        {
+            "taskUid": "t_meta",
+            "taskType": "excel",
+            "status": "running",
+            "conversationUid": "c_evil",
+            "ownerId": "u_evil",
+            "workerId": "w_evil",
+            "createdAt": "2026-12-14T09:00:00Z",
+        },
+    )
+    assert t_late.task_type == "pdf"
+    assert t_late.conversation_uid == "c_orig"
+    assert t_late.owner_id == "u_orig"
+    assert t_late.worker_id == "w_orig"
+    assert t_late.created_at == t_full.created_at

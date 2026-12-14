@@ -249,3 +249,32 @@ def test_step_start_hidden_and_is_meta_contract() -> None:
 
     multiline = "第一行 [[artifact:canvas:a1|desc\n第二行 [[artifact:canvas:a2]] 结尾"
     assert [(p.artifact_type, p.artifact_id) for p in extract_artifact_placeholders(multiline)] == [("canvas", "a2")]
+
+
+def test_b6_r2_frame_alignment_artifact_strict_and_conflict_aliases() -> None:
+    """验证 SseEventFrame 类型与 seq 一致性、ArtifactRef.size_bytes 严格校验与冲突别名拦截。"""
+    from pydantic import ValidationError
+
+    from tidaltolabs.agent_protocol import ContentDeltaPayload, SseEventFrame
+
+    # SseEventFrame payload 与 event 不匹配或 seq 不一致应拒绝
+    with pytest.raises(ValidationError):
+        SseEventFrame(event="done", seq=1, payload=ContentDeltaPayload(seq=1, delta="oops"))
+    with pytest.raises(ValidationError):
+        SseEventFrame(event="content_delta", seq=1, payload=ContentDeltaPayload(seq=2, delta="oops"))
+
+    # build_sse_frame / format_sse_frame 同时传 snake+camel 必须拦截，禁止 snake_case 漏到线缆
+    with pytest.raises(ProtocolValidationError):
+        build_sse_frame(1, "run_started", {"run_id": "s", "runId": "c", "conversationUid": "c1", "mode": "m1"})
+    with pytest.raises(ProtocolValidationError):
+        format_sse_frame("step_start", {"seq": 1, "stepId": "s1", "tool_name": "a", "toolName": "b", "title": "t"})
+
+    # ArtifactRef.size_bytes 严格非负整数校验
+    for bad_size in (-1, True, "123"):
+        bad_art = (
+            f'event: async_task_updated\ndata: {{"seq":1,"taskUid":"t1","status":"succeeded",'
+            f'"artifact":{{"artifactUid":"a1","filename":"x.pdf","mimeType":"application/pdf",'
+            f'"sizeBytes":{json.dumps(bad_size)},"storageKey":"k1"}}}}\n\n'
+        )
+        with pytest.raises(ProtocolValidationError):
+            parse_sse_frame(bad_art)

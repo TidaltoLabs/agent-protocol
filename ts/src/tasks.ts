@@ -175,10 +175,10 @@ export function mergeTaskRecord(
 ): AsyncTaskRecord {
   const taskUid = pickNonEmptyStr(patch.taskUid, prev?.taskUid, "");
   if (!taskUid) {
-    throw new Error("mergeTaskRecord 需要非空 taskUid");
+    throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "mergeTaskRecord 需要非空 taskUid");
   }
   const incomingStatus = patch.status !== undefined ? normalizeTaskStatus(patch.status) : (prev?.status ?? "queued");
-  // 终态单调保护：已进入终态后，任何异态变更一律冻结保留原终态及其业务元数据
+  // 终态单调保护：已进入终态后，任何异态变更一律冻结保留原终态及其全部业务元数据
   const lateActiveIgnored = Boolean(prev && TERMINAL_TASK_STATUSES.has(prev.status) && incomingStatus !== prev.status);
   const finalStatus: TaskStatus = lateActiveIgnored && prev ? prev.status : incomingStatus;
 
@@ -198,14 +198,14 @@ export function mergeTaskRecord(
 
   return {
     taskUid,
-    taskType: pickNonEmptyStr(patch.taskType, prev?.taskType, "async_job"),
+    taskType: lateActiveIgnored ? (prev?.taskType ?? "async_job") : pickNonEmptyStr(patch.taskType, prev?.taskType, "async_job"),
     title: lateActiveIgnored ? (prev?.title ?? taskUid) : pickNonEmptyStr(patch.title, prev?.title, taskUid),
     status: finalStatus,
     stage: lateActiveIgnored ? (prev?.stage ?? null) : (patch.stage != null ? patch.stage : (prev?.stage ?? null)),
     progressPct,
-    conversationUid: pickNonEmptyStr(patch.conversationUid, prev?.conversationUid),
-    ownerId: pickNonEmptyStr(patch.ownerId, prev?.ownerId),
-    workerId: pickNonEmptyStr(patch.workerId, prev?.workerId),
+    conversationUid: lateActiveIgnored ? (prev?.conversationUid ?? null) : pickNonEmptyStr(patch.conversationUid, prev?.conversationUid),
+    ownerId: lateActiveIgnored ? (prev?.ownerId ?? null) : pickNonEmptyStr(patch.ownerId, prev?.ownerId),
+    workerId: lateActiveIgnored ? (prev?.workerId ?? null) : pickNonEmptyStr(patch.workerId, prev?.workerId),
     artifact: lateActiveIgnored
       ? (prev?.artifact ?? null)
       : (patch.artifact != null ? patch.artifact : (prev?.artifact ?? null)),
@@ -213,7 +213,7 @@ export function mergeTaskRecord(
     errorMessage: lateActiveIgnored
       ? (prev?.errorMessage ?? null)
       : (patch.errorMessage != null ? patch.errorMessage : (prev?.errorMessage ?? null)),
-    createdAt: pickNonEmptyStr(patch.createdAt, prev?.createdAt),
+    createdAt: lateActiveIgnored ? (prev?.createdAt ?? null) : pickNonEmptyStr(patch.createdAt, prev?.createdAt),
     updatedAt: lateActiveIgnored ? (prev?.updatedAt ?? null) : pickNonEmptyStr(patch.updatedAt, prev?.updatedAt)
   };
 }

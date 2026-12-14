@@ -135,4 +135,52 @@ describe("M06 beta.4 protocol hardening", () => {
     expect(fields?.[0]?.fieldType).toBe("multiselect");
     expect(fields?.[0]?.allowCustom).toBe(true);
   });
+
+  it("formatSseFrame 保留业务字典内 null 键值，且 parseSseFrame 拦截可选/嵌套 snake_case 与类型漂移", () => {
+    // 1. evidence_table.rows 自由字典内 null 不得被剥离
+    const tblSse = formatSseFrame("evidence_table", {
+      seq: 20,
+      tableId: "tbl1",
+      title: "明细",
+      columns: ["a", "b"],
+      rows: [{ a: 1, b: null }],
+      totalRows: 1,
+      exportTicket: null
+    } as unknown as Parameters<typeof formatSseFrame>[1]);
+    expect(tblSse).toContain('"b":null');
+    expect(tblSse).not.toContain('"exportTicket":null');
+
+    // 2. 可选与嵌套 snake_case 必须被 TS 拦截
+    for (const badSnake of [
+      'event: thinking_delta\ndata: {"seq":1,"delta":"hi","elapsed_ms":10}\n\n',
+      'event: step_start\ndata: {"seq":2,"stepId":"s1","toolName":"t","title":"T","is_meta":true}\n\n',
+      'event: hitl_request\ndata: {"seq":3,"requestId":"r1","kind":"approval","prompt":"p","allow_custom_input":false}\n\n',
+      'event: hitl_request\ndata: {"seq":4,"requestId":"r2","kind":"form","prompt":"p","fields":[{"name":"f1","label":"L","field_type":"text"}]}\n\n',
+      'event: async_task_updated\ndata: {"seq":5,"taskUid":"t1","status":"succeeded","artifact":{"artifactUid":"a1","filename":"x","mimeType":"text/plain","sizeBytes":10,"storageKey":"k","size_bytes":10}}\n\n'
+    ]) {
+      expect(() => parseSseFrame(badSnake)).toThrow();
+    }
+
+    // 3. evidence_table.rows / evidence_meta.citations 元素类型与 expiresAt ISO 校验
+    expect(() =>
+      parseSseFrame(
+        'event: evidence_table\ndata: {"seq":6,"tableId":"t","title":"T","columns":["a"],"rows":[123],"totalRows":1}\n\n'
+      )
+    ).toThrow();
+    expect(() =>
+      parseSseFrame('event: evidence_meta\ndata: {"seq":7,"citations":[123]}\n\n')
+    ).toThrow();
+    expect(() =>
+      parseSseFrame(
+        'event: async_task_updated\ndata: {"seq":8,"taskUid":"t1","status":"succeeded","artifact":{"artifactUid":"a1","filename":"x","mimeType":"text/plain","sizeBytes":10,"storageKey":"k","expiresAt":"not-a-date"}}\n\n'
+      )
+    ).toThrow();
+
+    // 4. fields 省略 fieldType 自动补齐 "text"
+    const defFieldFrame = parseSseFrame(
+      'event: hitl_request\ndata: {"seq":9,"requestId":"r9","kind":"form","prompt":"p","fields":[{"name":"q","label":"输入"}]}\n\n'
+    );
+    const parsedFields = (defFieldFrame.payload as { fields?: Array<{ fieldType: string }> }).fields;
+    expect(parsedFields?.[0]?.fieldType).toBe("text");
+  });
 });
