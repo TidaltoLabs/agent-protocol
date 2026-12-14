@@ -8,6 +8,7 @@ import {
   ProtocolValidationError,
   TERMINAL_TURN_PHASES,
   TURN_PHASES,
+  buildSseFrame,
   formatSseFrame,
   isAllowedTransition,
   isTurnPhase,
@@ -390,10 +391,55 @@ describe("SSE v1 帧解析与序列化", () => {
       'event: step_start\ndata: {"seq": 44, "stepId": "s", "toolName": "t", "title": "t", "stepIndex": "1"}\n\n',
       'event: done\ndata: {"seq": 45, "finishReason": "stop", "usage": {}, "totalMs": "100"}\n\n',
       'event: hitl_request\ndata: {"seq": 46, "requestId": "h", "kind": "approval", "prompt": "p", "multiSelect": "true", "options": []}\n\n',
-      'event: hitl_request\ndata: {"seq": 47, "requestId": "h2", "kind": "form", "prompt": "p", "options": [], "fields": [{"name": "a", "label": "b", "required": "true"}]}\n\n'
+      'event: hitl_request\ndata: {"seq": 47, "requestId": "h2", "kind": "form", "prompt": "p", "options": [], "fields": [{"name": "a", "label": "b", "required": "true"}]}\n\n',
+      'event: hitl_request\ndata: {"seq": 48, "requestId": "h3", "kind": "approval", "prompt": "p", "options": "bad"}\n\n',
+      'event: hitl_request\ndata: {"seq": 49, "requestId": "h4", "kind": "approval", "prompt": "p", "options": [{"id": "", "label": "bad"}]}\n\n',
+      'event: step_start\ndata: {"seq": 50, "stepId": "", "toolName": "t", "title": "t"}\n\n'
     ]) {
       expect(() => parseSseFrame(badSse)).toThrow(ProtocolValidationError);
     }
+
+    // chart.option 缺失时自动补默认 {}，buildSseFrame 正常构建，formatSseFrame 剥离 null
+    const chartFrame = parseSseFrame('event: chart\ndata: {"seq": 51, "chartId": "ch1", "chartType": "mermaid", "title": "流程图"}\n\n');
+    expect((chartFrame.payload as { option: Record<string, unknown> }).option).toEqual({});
+
+    const built = buildSseFrame(52, "run_started", { runId: "r1", conversationUid: "c1", mode: "default" });
+    expect(built.event).toBe("run_started");
+    expect(built.seq).toBe(52);
+
+    const sseNullStripped = formatSseFrame("step_end", {
+      seq: 53,
+      stepId: "s1",
+      status: "ok",
+      latencyMs: 10,
+      summary: null
+    });
+    expect(sseNullStripped).not.toContain('"summary":null');
+
+    // mergeTaskRecord 终态冻结 title/summaryPayload/updatedAt 并校验 progressPct 边界
+    const doneRec = mergeTaskRecord(null, {
+      taskUid: "t_freeze",
+      taskType: "report",
+      title: "定稿",
+      status: "succeeded",
+      progressPct: 100,
+      summaryPayload: { step: 1 },
+      updatedAt: "2026-12-14T10:00:00Z"
+    });
+    const afterLateTask = mergeTaskRecord(doneRec, {
+      taskUid: "t_freeze",
+      status: "running",
+      title: "迟到改写",
+      summaryPayload: { step: 2 },
+      updatedAt: "2026-12-14T09:00:00Z"
+    });
+    expect(afterLateTask.title).toBe("定稿");
+    expect(afterLateTask.summaryPayload).toEqual({ step: 1 });
+    expect(afterLateTask.updatedAt).toBe("2026-12-14T10:00:00Z");
+
+    expect(() =>
+      mergeTaskRecord(null, { taskUid: "t_bad", status: "running", progressPct: 101 })
+    ).toThrow(ProtocolValidationError);
 
     expect(() =>
       formatSseFrame("async_task_updated", {

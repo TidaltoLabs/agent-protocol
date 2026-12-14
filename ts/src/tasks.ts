@@ -1,3 +1,5 @@
+import { ProtocolValidationError } from "./errors.js";
+
 export type TaskStatus =
   | "queued"
   | "running"
@@ -141,8 +143,28 @@ export interface HitlResolution {
   payload?: Record<string, unknown>;
 }
 
+function pickNonEmptyStr(patchVal: string | null | undefined, prevVal: string | null | undefined): string | null;
+function pickNonEmptyStr(
+  patchVal: string | null | undefined,
+  prevVal: string | null | undefined,
+  fallback: string
+): string;
+function pickNonEmptyStr(
+  patchVal: string | null | undefined,
+  prevVal: string | null | undefined,
+  fallback?: string
+): string | null {
+  if (typeof patchVal === "string" && patchVal.length > 0) {
+    return patchVal;
+  }
+  if (prevVal !== undefined && prevVal !== null) {
+    return prevVal;
+  }
+  return fallback ?? null;
+}
+
 /**
- * 安全增量合并异步任务状态帧，保留已有上下文非空字段并屏蔽终态后迟到的活跃状态回退。
+ * 安全增量合并异步任务状态帧，保留已有上下文非空字段并屏蔽终态后迟到的状态与元数据覆写。
  */
 export function mergeTaskRecord(
   prev: AsyncTaskRecord | undefined | null,
@@ -151,51 +173,59 @@ export function mergeTaskRecord(
     status?: TaskStatus | string;
   }
 ): AsyncTaskRecord {
-  const taskUid = patch.taskUid ?? prev?.taskUid ?? "";
+  const taskUid = pickNonEmptyStr(patch.taskUid, prev?.taskUid, "");
   if (!taskUid) {
     throw new Error("mergeTaskRecord 需要非空 taskUid");
   }
   const incomingStatus = patch.status !== undefined ? normalizeTaskStatus(patch.status) : (prev?.status ?? "queued");
-  // 终态单调保护：已进入终态后，任何异态变更一律冻结保留原终态
+  // 终态单调保护：已进入终态后，任何异态变更一律冻结保留原终态及其业务元数据
   const lateActiveIgnored = Boolean(prev && TERMINAL_TASK_STATUSES.has(prev.status) && incomingStatus !== prev.status);
   const finalStatus: TaskStatus = lateActiveIgnored && prev ? prev.status : incomingStatus;
 
-  const progressPct =
-    !lateActiveIgnored && patch.progressPct != null
-      ? patch.progressPct
-      : finalStatus === "succeeded"
-        ? 100
-        : (prev?.progressPct ?? 0);
+  let progressPct: number;
+  if (!lateActiveIgnored && patch.progressPct != null) {
+    if (typeof patch.progressPct !== "number" || !Number.isInteger(patch.progressPct) || patch.progressPct < 0 || patch.progressPct > 100) {
+      throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `progressPct 必须为 0~100 之间的整数，收到: ${String(patch.progressPct)}`);
+    }
+    progressPct = patch.progressPct;
+  } else {
+    progressPct = finalStatus === "succeeded" ? 100 : (prev?.progressPct ?? 0);
+  }
+
+  const summaryPayload: Record<string, unknown> = lateActiveIgnored
+    ? { ...(prev?.summaryPayload ?? {}) }
+    : { ...(prev?.summaryPayload ?? {}), ...(patch.summaryPayload ?? {}) };
 
   return {
     taskUid,
-    taskType: patch.taskType ?? prev?.taskType ?? "async_job",
-    title: patch.title ?? prev?.title ?? taskUid,
+    taskType: pickNonEmptyStr(patch.taskType, prev?.taskType, "async_job"),
+    title: lateActiveIgnored ? (prev?.title ?? taskUid) : pickNonEmptyStr(patch.title, prev?.title, taskUid),
     status: finalStatus,
     stage: lateActiveIgnored ? (prev?.stage ?? null) : (patch.stage != null ? patch.stage : (prev?.stage ?? null)),
     progressPct,
-    conversationUid: patch.conversationUid ?? prev?.conversationUid,
-    ownerId: patch.ownerId ?? prev?.ownerId ?? null,
-    workerId: patch.workerId ?? prev?.workerId ?? null,
+    conversationUid: pickNonEmptyStr(patch.conversationUid, prev?.conversationUid),
+    ownerId: pickNonEmptyStr(patch.ownerId, prev?.ownerId),
+    workerId: pickNonEmptyStr(patch.workerId, prev?.workerId),
     artifact: lateActiveIgnored
       ? (prev?.artifact ?? null)
       : (patch.artifact != null ? patch.artifact : (prev?.artifact ?? null)),
-    summaryPayload:
-      prev?.summaryPayload || patch.summaryPayload
-        ? { ...(prev?.summaryPayload ?? {}), ...(patch.summaryPayload ?? {}) }
-        : undefined,
+    summaryPayload,
     errorMessage: lateActiveIgnored
       ? (prev?.errorMessage ?? null)
       : (patch.errorMessage != null ? patch.errorMessage : (prev?.errorMessage ?? null)),
-    createdAt: patch.createdAt ?? prev?.createdAt ?? null,
-    updatedAt: patch.updatedAt ?? prev?.updatedAt ?? null
+    createdAt: pickNonEmptyStr(patch.createdAt, prev?.createdAt),
+    updatedAt: lateActiveIgnored ? (prev?.updatedAt ?? null) : pickNonEmptyStr(patch.updatedAt, prev?.updatedAt)
   };
 }
 
 export interface DecisionTelemetry {
   system1Ready: boolean;
+  guardVerdict?: string | null;
   guardSource: GuardSource;
   guardLatencyMs: number;
+  modelSlot?: string | null;
+  providerId?: string | null;
+  llmCalls?: number;
   fastLaneRoute?: string | null;
   subagentRoutingMode?: string | null;
   routedPacks: string[];

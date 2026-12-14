@@ -26,21 +26,21 @@ class TurnAuditRecord(PersistedProtocolModel):
     status: TurnAuditStatus = "succeeded"
     finish_reason: str | None = None
     reason_detail: str | None = None
-    total_steps: int = 0
-    tool_call_count: int = 0
-    subagent_count: int = 0
-    latency_ms: int = 0
-    ttft_ms: int | None = None
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    total_tokens: int = 0
-    cached_tokens: int = 0
+    total_steps: int = Field(default=0, ge=0)
+    tool_call_count: int = Field(default=0, ge=0)
+    subagent_count: int = Field(default=0, ge=0)
+    latency_ms: int = Field(default=0, ge=0)
+    ttft_ms: int | None = Field(default=None, ge=0)
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    total_tokens: int = Field(default=0, ge=0)
+    cached_tokens: int = Field(default=0, ge=0)
     model_slot: str | None = None
     provider_id: str | None = None
     system1_ready: bool = False
     guard_verdict: str | None = None
     guard_source: GuardSource | None = None
-    guard_latency_ms: int = 0
+    guard_latency_ms: int = Field(default=0, ge=0)
     fast_lane_route: str | None = None
     compacted_layers: list[str] = Field(default_factory=list)
     tripped_scopes: list[str] = Field(default_factory=list)
@@ -82,8 +82,8 @@ class ToolAuditRecord(PersistedProtocolModel):
     ok: bool = True
     masked: bool = False
     guard_passed: bool | None = None
-    retry_count: int = 0
-    latency_ms: int = 0
+    retry_count: int = Field(default=0, ge=0)
+    latency_ms: int = Field(default=0, ge=0)
     error_code: str | None = None
     reject_reason: str | None = None
     args_summary: dict[str, Any] = Field(default_factory=dict)

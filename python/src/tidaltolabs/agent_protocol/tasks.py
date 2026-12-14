@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, StrictBool
+from pydantic import BaseModel, BeforeValidator, Field, StrictBool, StrictInt
 
 from tidaltolabs.agent_protocol.messages import PersistedProtocolModel, ProtocolModel
 
@@ -97,7 +97,7 @@ class AsyncTaskRecord(PersistedProtocolModel):
     title: str
     status: TaskStatus
     stage: str | None = None
-    progress_pct: int = Field(default=0, ge=0, le=100)
+    progress_pct: StrictInt = Field(default=0, ge=0, le=100)
     conversation_uid: str | None = None
     owner_id: str | None = None
     worker_id: str | None = None
@@ -111,7 +111,7 @@ class AsyncTaskRecord(PersistedProtocolModel):
 class HitlOption(PersistedProtocolModel):
     """人机协同暂停卡候选项。"""
 
-    id: str
+    id: str = Field(min_length=1)
     label: str
     description: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -161,10 +161,34 @@ class HitlResolution(ProtocolModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+_MISSING = object()
+
+
+def _pick_patch_key(raw: Mapping[str, Any], camel_key: str, snake_key: str) -> Any:
+    """统一读取补丁中的标准 camelCase（或内部 snake_case）字段，缺失返回 _MISSING。"""
+    if camel_key in raw:
+        return raw[camel_key]
+    if snake_key in raw:
+        return raw[snake_key]
+    return _MISSING
+
+
+def _pick_non_empty_str(patch_val: Any, prev_val: Any, default: Any = None) -> Any:
+    """若补丁提供非空字符串则返回新值，否则保留已有非空历史值（与 TS 端完全同构）。"""
+    if patch_val is not _MISSING and patch_val is not None:
+        if isinstance(patch_val, str):
+            if patch_val != "":
+                return patch_val
+        else:
+            return patch_val
+    return prev_val if prev_val is not None else default
+
+
 def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | BaseModel) -> AsyncTaskRecord:
-    """增量合并异步任务状态帧，保留非空历史字段并拦截终态后迟到的活跃状态回退。"""
+    """增量合并异步任务状态帧，保留非空历史字段并拦截终态后迟到的状态/元数据回退。"""
     raw = patch.model_dump(by_alias=True, exclude_none=True) if isinstance(patch, BaseModel) else dict(patch)
-    task_uid = str(raw.get("taskUid") or raw.get("task_uid") or (prev.task_uid if prev else ""))
+    raw_task_uid = _pick_patch_key(raw, "taskUid", "task_uid")
+    task_uid = str(_pick_non_empty_str(raw_task_uid, prev.task_uid if prev else "", ""))
     if not task_uid:
         raise ValueError("merge_task_record 需要非空 task_uid / taskUid")
 
@@ -172,7 +196,7 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
     incoming_status = (
         normalize_task_status(raw_status) if raw_status is not None else (prev.status if prev else "queued")
     )
-    # 终态单调保护：已进入终态后，任何异态（无论是迟到活跃态还是并发冲突终态）一律冻结保留原终态
+    # 终态单调保护：已进入终态后，任何异态（无论是迟到活跃态还是并发冲突终态）一律冻结保留原终态及元数据
     late_active_ignored = (
         prev is not None and prev.status in _TERMINAL_TASK_STATUSES and incoming_status != prev.status
     )
@@ -182,7 +206,8 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
     else:
         final_status = incoming_status
 
-    pct = None if late_active_ignored else (raw.get("progressPct") if "progressPct" in raw else raw.get("progress_pct"))
+    raw_pct = _pick_patch_key(raw, "progressPct", "progress_pct")
+    pct: Any = None if (late_active_ignored or raw_pct is _MISSING) else raw_pct
     if pct is None:
         if final_status == "succeeded":
             pct = 100
@@ -190,59 +215,69 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
             pct = prev.progress_pct
         else:
             pct = 0
+    elif isinstance(pct, bool) or not isinstance(pct, int) or pct < 0 or pct > 100:
+        raise ValueError(f"progressPct 必须为 0~100 之间的整数，收到: {pct!r}")
 
     merged_summary: dict[str, Any] = dict(prev.summary_payload) if prev else {}
-    raw_summary = raw.get("summaryPayload") if "summaryPayload" in raw else raw.get("summary_payload")
-    if isinstance(raw_summary, Mapping):
-        merged_summary.update(raw_summary)
+    if not late_active_ignored:
+        raw_summary = _pick_patch_key(raw, "summaryPayload", "summary_payload")
+        if isinstance(raw_summary, Mapping):
+            merged_summary.update(raw_summary)
+
+    raw_task_type = _pick_patch_key(raw, "taskType", "task_type")
+    raw_title = raw["title"] if "title" in raw else _MISSING
+    raw_conv_uid = _pick_patch_key(raw, "conversationUid", "conversation_uid")
+    raw_owner_id = _pick_patch_key(raw, "ownerId", "owner_id")
+    raw_worker_id = _pick_patch_key(raw, "workerId", "worker_id")
+    raw_stage = raw["stage"] if "stage" in raw else _MISSING
+    raw_artifact = raw["artifact"] if "artifact" in raw else _MISSING
+    raw_err = _pick_patch_key(raw, "errorMessage", "error_message")
+    raw_created_at = _pick_patch_key(raw, "createdAt", "created_at")
+    raw_updated_at = _pick_patch_key(raw, "updatedAt", "updated_at")
 
     merged: dict[str, Any] = {
         "task_uid": task_uid,
-        "task_type": raw.get("taskType") or raw.get("task_type") or (prev.task_type if prev else "async_job"),
-        "title": raw.get("title") or (prev.title if prev else task_uid),
+        "task_type": _pick_non_empty_str(raw_task_type, prev.task_type if prev else None, "async_job"),
+        "title": (
+            (prev.title if prev else task_uid)
+            if late_active_ignored
+            else _pick_non_empty_str(raw_title, prev.title if prev else None, task_uid)
+        ),
         "status": final_status,
         "stage": (
             (prev.stage if prev else None)
             if late_active_ignored
-            else (raw.get("stage") if raw.get("stage") is not None else (prev.stage if prev else None))
+            else (raw_stage if raw_stage is not _MISSING and raw_stage is not None else (prev.stage if prev else None))
         ),
-        "progress_pct": int(pct),
-        "conversation_uid": (
-            raw.get("conversationUid")
-            or raw.get("conversation_uid")
-            or (prev.conversation_uid if prev else None)
-        ),
-        "owner_id": (
-            raw.get("ownerId")
-            or raw.get("owner_id")
-            or (prev.owner_id if prev else None)
-        ),
-        "worker_id": (
-            raw.get("workerId")
-            or raw.get("worker_id")
-            or (prev.worker_id if prev else None)
-        ),
+        "progress_pct": pct,
+        "conversation_uid": _pick_non_empty_str(raw_conv_uid, prev.conversation_uid if prev else None, None),
+        "owner_id": _pick_non_empty_str(raw_owner_id, prev.owner_id if prev else None, None),
+        "worker_id": _pick_non_empty_str(raw_worker_id, prev.worker_id if prev else None, None),
         "artifact": (
             (prev.artifact if prev else None)
             if late_active_ignored
-            else (raw.get("artifact") if raw.get("artifact") is not None else (prev.artifact if prev else None))
+            else (
+                raw_artifact
+                if raw_artifact is not _MISSING and raw_artifact is not None
+                else (prev.artifact if prev else None)
+            )
         ),
         "summary_payload": merged_summary,
         "error_message": (
             (prev.error_message if prev else None)
             if late_active_ignored
             else (
-                raw.get("errorMessage")
-                if raw.get("errorMessage") is not None
-                else (
-                    raw.get("error_message")
-                    if raw.get("error_message") is not None
-                    else (prev.error_message if prev else None)
-                )
+                raw_err
+                if raw_err is not _MISSING and raw_err is not None
+                else (prev.error_message if prev else None)
             )
         ),
-        "created_at": raw.get("createdAt") or raw.get("created_at") or (prev.created_at if prev else None),
-        "updated_at": raw.get("updatedAt") or raw.get("updated_at") or (prev.updated_at if prev else None),
+        "created_at": _pick_non_empty_str(raw_created_at, prev.created_at if prev else None, None),
+        "updated_at": (
+            (prev.updated_at if prev else None)
+            if late_active_ignored
+            else _pick_non_empty_str(raw_updated_at, prev.updated_at if prev else None, None)
+        ),
     }
     return AsyncTaskRecord.model_validate(merged)
 
@@ -251,8 +286,12 @@ class DecisionTelemetry(ProtocolModel):
     """System 0 / System 1 控制平面与决策层审计遥测。"""
 
     system1_ready: bool = False
+    guard_verdict: str | None = None
     guard_source: GuardSource = "fail_open"
-    guard_latency_ms: int = 0
+    guard_latency_ms: int = Field(default=0, ge=0)
+    model_slot: str | None = None
+    provider_id: str | None = None
+    llm_calls: int = Field(default=0, ge=0)
     fast_lane_route: str | None = None
     subagent_routing_mode: str | None = None
     routed_packs: list[str] = Field(default_factory=list)

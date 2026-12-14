@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from tidaltolabs.agent_protocol.messages import ProtocolModel
 
 _CHART_PLACEHOLDER_RE = re.compile(r"\[\[chart:([A-Za-z0-9_-]+)\]\]")
-_ARTIFACT_PLACEHOLDER_RE = re.compile(r"\[\[artifact:([A-Za-z0-9_-]+):([A-Za-z0-9_.-]+)(?:\|[^\]]*)?\]\]")
+_ARTIFACT_PLACEHOLDER_RE = re.compile(r"\[\[artifact:([A-Za-z0-9_-]+):([A-Za-z0-9_.-]+)(?:\|[^\]\r\n]*)?\]\]")
 
 
 class ArtifactPlaceholder(ProtocolModel):

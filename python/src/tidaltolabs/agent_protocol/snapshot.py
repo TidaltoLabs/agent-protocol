@@ -12,6 +12,7 @@ from tidaltolabs.agent_protocol.events import (
     AsyncTaskUpdatedPayload,
     ChartArtifactPayload,
     ContentDeltaPayload,
+    ContentResetPayload,
     ContextCompactedPayload,
     CustomArtifactPayload,
     DonePayload,
@@ -32,7 +33,6 @@ from tidaltolabs.agent_protocol.messages import PersistedProtocolModel
 from tidaltolabs.agent_protocol.phases import (
     TERMINAL_TURN_PHASES,
     TurnPhase,
-    is_turn_phase,
 )
 from tidaltolabs.agent_protocol.placeholders import (
     strip_dangling_artifact_placeholders,
@@ -234,6 +234,7 @@ class TurnFrameAccumulator:
     ) -> None:
         self._enforce_monotonic_seq = enforce_monotonic_seq
         self._last_seq = 0
+        self._frame_count = 0
         self._run_id = run_id
         self._conversation_uid = conversation_uid
         self._mode = mode
@@ -326,7 +327,10 @@ class TurnFrameAccumulator:
             return
         if frame.seq > self._last_seq:
             self._last_seq = frame.seq
+        self._frame_count += 1
         p = frame.payload
+        if self._status == "idle" and not isinstance(p, (HitlRequestEventPayload, DonePayload, ErrorPayload)):
+            self._status = "streaming"
 
         if isinstance(p, RunStartedPayload):
             self._run_id = p.run_id
@@ -365,7 +369,7 @@ class TurnFrameAccumulator:
                 self._status = "streaming"
             self._content_chunks.append(p.delta)
             self._clean_content = None
-        elif frame.event == "content_reset":
+        elif isinstance(p, ContentResetPayload):
             self._content_chunks.clear()
             self._clean_content = ""
         elif isinstance(p, ContextCompactedPayload):
@@ -479,12 +483,12 @@ class TurnFrameAccumulator:
                 subs.append(sub_item)
             self._steps[p.parent_step_id] = step.model_copy(update={"subagent_steps": subs})
         elif isinstance(p, ChartArtifactPayload):
-            self._charts[p.chart_id] = p.model_dump(by_alias=True, exclude={"seq"})
+            self._charts[p.chart_id] = p.model_dump(by_alias=True, exclude_none=True, exclude={"seq"})
         elif isinstance(p, CustomArtifactPayload):
             prev_art = self._custom_artifacts.get(p.artifact_id)
             self._custom_artifacts[p.artifact_id] = _merge_custom_artifact(prev_art, p)
         elif isinstance(p, EvidenceTablePayload):
-            self._tables[p.table_id] = p.model_dump(by_alias=True, exclude={"seq"})
+            self._tables[p.table_id] = p.model_dump(by_alias=True, exclude_none=True, exclude={"seq"})
         elif isinstance(p, EvidenceMetaPayload):
             if p.citations:
                 self._citations = list(p.citations)
@@ -549,22 +553,6 @@ class TurnFrameAccumulator:
                 self._status = "refused"
             else:
                 self._status = "completed"
-            # 兼容旧流或无 phase_changed 帧场景：从 telemetry 补齐终态阶段与跃迁轨迹
-            if isinstance(p.telemetry, Mapping):
-                raw_phase = p.telemetry.get("phase")
-                if (
-                    is_turn_phase(raw_phase)
-                    and raw_phase in TERMINAL_TURN_PHASES
-                    and (self._phase is None or self._phase not in TERMINAL_TURN_PHASES)
-                ):
-                    self._phase = raw_phase
-                raw_transitions = p.telemetry.get("transitions")
-                if not self._transitions and isinstance(raw_transitions, list):
-                    for item in raw_transitions:
-                        try:
-                            self._transitions.append(TransitionRecord.model_validate(item))
-                        except Exception:
-                            continue
             if self._phase is None or self._phase not in TERMINAL_TURN_PHASES:
                 if p.finish_reason == "cancelled":
                     self._phase = "cancelled"
@@ -576,7 +564,8 @@ class TurnFrameAccumulator:
             self._clean_content = self._compute_clean_content()
         elif isinstance(p, ErrorPayload):
             self._status = "error"
-            self._phase = "failed"
+            if self._phase not in TERMINAL_TURN_PHASES:
+                self._phase = "failed"
             self._error = {
                 "errorCode": p.error_code,
                 "message": p.message,
@@ -601,7 +590,7 @@ class TurnFrameAccumulator:
             run_id=self._run_id,
             conversation_uid=self._conversation_uid,
             mode=self._mode,
-            status=self._status if self._status != "idle" else "completed",
+            status=self._status,
             finish_reason=self._finish_reason,
             reason_detail=self._reason_detail,
             thinking_text=self.thinking_text,

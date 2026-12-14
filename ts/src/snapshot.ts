@@ -1,6 +1,8 @@
 import type { TurnPhase } from "./phases.js";
 import type { AsyncTaskRecord, HitlRequestPayload } from "./tasks.js";
 
+export type { TurnPhase };
+
 export type TurnSnapshotStatus =
   | "idle"
   | "streaming"

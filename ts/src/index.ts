@@ -7,6 +7,7 @@ export {
 export { InvalidTransitionError, ProtocolValidationError, type ProtocolErrorCode } from "./errors.js";
 export {
   ALLOWED_EVENTS,
+  buildSseFrame,
   formatSseFrame,
   parseSseFrame,
   type AsyncTaskCreatedPayload,

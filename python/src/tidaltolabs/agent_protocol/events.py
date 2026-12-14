@@ -64,7 +64,7 @@ ALLOWED_EVENTS: frozenset[str] = frozenset({
 })
 
 
-class _SsePayloadBase(BaseModel):
+class SsePayloadBase(BaseModel):
     """SSE 事件负载基类，强制包含单调正整数 seq，并允许向后兼容扩展字段。"""
 
     model_config = ConfigDict(
@@ -76,37 +76,76 @@ class _SsePayloadBase(BaseModel):
     seq: StrictInt = Field(ge=1)
 
 
-class RunStartedPayload(_SsePayloadBase):
+_SsePayloadBase = SsePayloadBase
+
+
+def _reject_wire_snake_case(data: Mapping[str, Any], model_cls: type[BaseModel], context: str) -> None:
+    """校验 SSE 线缆 JSON 仅使用 camelCase 字段名，禁止出现 snake_case 别名。"""
+    for fname, finfo in model_cls.model_fields.items():
+        alias = finfo.alias
+        if alias and alias != fname and fname in data:
+            raise ProtocolValidationError(
+                "INVALID_JSON_PAYLOAD",
+                f"{context} 线缆负载禁止使用 snake_case 字段: {fname}（应使用 {alias}）",
+            )
+
+
+def _validate_wire_nested_camel(event_name: str, parsed: Mapping[str, Any]) -> None:
+    """递归校验常见嵌套协议子模型在线缆 JSON 中同样遵守严格 camelCase。"""
+    if event_name == "hitl_request":
+        options = parsed.get("options")
+        if isinstance(options, list):
+            for idx, opt in enumerate(options):
+                if isinstance(opt, Mapping):
+                    _reject_wire_snake_case(opt, HitlOption, f"hitl_request.options[{idx}]")
+        fields = parsed.get("fields")
+        if isinstance(fields, list):
+            for idx, fld in enumerate(fields):
+                if isinstance(fld, Mapping):
+                    _reject_wire_snake_case(fld, HitlFormField, f"hitl_request.fields[{idx}]")
+                    sub_opts = fld.get("options")
+                    if isinstance(sub_opts, list):
+                        for oidx, opt in enumerate(sub_opts):
+                            if isinstance(opt, Mapping):
+                                _reject_wire_snake_case(opt, HitlOption, f"hitl_request.fields[{idx}].options[{oidx}]")
+    elif event_name == "async_task_updated":
+        artifact = parsed.get("artifact")
+        if isinstance(artifact, Mapping):
+            _reject_wire_snake_case(artifact, ArtifactRef, "async_task_updated.artifact")
+
+
+class RunStartedPayload(SsePayloadBase):
     """运行开始事件负载。"""
 
-    run_id: str
-    conversation_uid: str
-    mode: str
-    resumed_from_seq: StrictInt | None = None
+    run_id: str = Field(min_length=1)
+    conversation_uid: str = Field(min_length=1)
+    mode: str = Field(min_length=1)
+    resumed_from_seq: StrictInt | None = Field(default=None, ge=0)
 
 
-class ThinkingDeltaPayload(_SsePayloadBase):
+class ThinkingDeltaPayload(SsePayloadBase):
     """深度思考增量流负载。"""
 
     delta: str
+    # 事件级透传元信息，TurnSnapshot 不单独按步骤持久化
     step_id: str | None = None
-    elapsed_ms: StrictInt | None = None
+    elapsed_ms: StrictInt | None = Field(default=None, ge=0)
     done: StrictBool = False
 
 
-class ContentDeltaPayload(_SsePayloadBase):
+class ContentDeltaPayload(SsePayloadBase):
     """回答正文增量流负载。"""
 
     delta: str
 
 
-class ContentResetPayload(_SsePayloadBase):
+class ContentResetPayload(SsePayloadBase):
     """正文流式缓冲重置负载（用于出口改写或独白回滚时清空前端已累积增量）。"""
 
     reason: str | None = None
 
 
-class ContextCompactedPayload(_SsePayloadBase):
+class ContextCompactedPayload(SsePayloadBase):
     """长对话上下文微压缩结果通知负载。"""
 
     before_tokens: StrictInt = Field(ge=0)
@@ -114,14 +153,14 @@ class ContextCompactedPayload(_SsePayloadBase):
     kept_messages: StrictInt = Field(default=0, ge=0)
 
 
-class StepStartPayload(_SsePayloadBase):
+class StepStartPayload(SsePayloadBase):
     """工具调用或前置阶段开始负载。"""
 
-    step_id: str
-    tool_name: str
-    title: str
+    step_id: str = Field(min_length=1)
+    tool_name: str = Field(min_length=1)
+    title: str = Field(min_length=1)
     stage: str | None = None
-    step_index: StrictInt | None = None
+    step_index: StrictInt | None = Field(default=None, ge=0)
     phase: str | None = None
     category: str | None = None
     tool_call_id: str | None = None
@@ -133,21 +172,21 @@ class StepStartPayload(_SsePayloadBase):
     is_meta: StrictBool = False
 
 
-class StepRetryPayload(_SsePayloadBase):
+class StepRetryPayload(SsePayloadBase):
     """步骤或规则护栏自愈重试通知负载。"""
 
-    step_id: str
+    step_id: str = Field(min_length=1)
     attempt: StrictInt = Field(ge=1)
     max_attempts: StrictInt = Field(ge=1)
-    reason_code: str
+    reason_code: str = Field(min_length=1)
     reason_text: str = ""
     fix_hint: str = ""
 
 
-class StepEndPayload(_SsePayloadBase):
+class StepEndPayload(SsePayloadBase):
     """工具调用或前置阶段结束负载。"""
 
-    step_id: str
+    step_id: str = Field(min_length=1)
     status: Literal["ok", "error", "cached", "blocked", "warn"]
     latency_ms: StrictInt = Field(ge=0)
     summary: str | None = None
@@ -161,34 +200,34 @@ class StepEndPayload(_SsePayloadBase):
     subagent_title: str | None = None
 
 
-class SubagentStepPayload(_SsePayloadBase):
+class SubagentStepPayload(SsePayloadBase):
     """深度=1 子代理嵌套步骤透传负载。"""
 
-    parent_step_id: str
-    subagent_id: str
-    subagent_title: str
-    step_id: str
+    parent_step_id: str = Field(min_length=1)
+    subagent_id: str = Field(min_length=1)
+    subagent_title: str = Field(min_length=1)
+    step_id: str = Field(min_length=1)
     status: Literal["running", "ok", "error", "cached", "blocked", "warn"]
-    title: str
+    title: str = Field(min_length=1)
     summary: str | None = None
-    tool_name: str | None = None
+    tool_name: str | None = Field(default=None, min_length=1)
     latency_ms: StrictInt | None = Field(default=None, ge=0)
     ok: StrictBool | None = None
     error_code: str | None = None
     args_summary: dict[str, Any] | None = None
 
 
-class ChartArtifactPayload(_SsePayloadBase):
+class ChartArtifactPayload(SsePayloadBase):
     """可视化图表或结构图证据负载。"""
 
-    chart_id: str
-    chart_type: str
+    chart_id: str = Field(min_length=1)
+    chart_type: str = Field(min_length=1)
     title: str
     option: dict[str, Any] = Field(default_factory=dict)
     diagram_code: str | None = None
 
 
-class CustomArtifactPayload(_SsePayloadBase):
+class CustomArtifactPayload(SsePayloadBase):
     """开放自定义交付物负载（Canvas、Code Diff、导图或结构化表单预览，支持 replace/merge/append）。"""
 
     artifact_id: str = Field(min_length=1)
@@ -200,13 +239,13 @@ class CustomArtifactPayload(_SsePayloadBase):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class EvidenceTablePayload(_SsePayloadBase):
+class EvidenceTablePayload(SsePayloadBase):
     """结构化明细表格证据负载（单帧单表，统一使用 scopeCode/scopeName 通用域标识）。"""
 
-    table_id: str
+    table_id: str = Field(min_length=1)
     title: str
     columns: list[str]
-    rows: list[Any]
+    rows: list[dict[str, Any] | list[Any]]
     total_rows: StrictInt = Field(ge=0)
     truncated: StrictBool = False
     export_ticket: str | None = None
@@ -215,7 +254,7 @@ class EvidenceTablePayload(_SsePayloadBase):
     masked_columns: list[str] = Field(default_factory=list)
 
 
-class EvidenceMetaPayload(_SsePayloadBase):
+class EvidenceMetaPayload(SsePayloadBase):
     """引用来源、SQL 溯源等通用结构化元数据证据负载。"""
 
     citations: list[dict[str, Any]] = Field(default_factory=list)
@@ -223,10 +262,10 @@ class EvidenceMetaPayload(_SsePayloadBase):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class HitlRequestEventPayload(_SsePayloadBase):
+class HitlRequestEventPayload(SsePayloadBase):
     """人机协同暂停卡事件负载（支持单选消歧、多选、结构化动态表单与自定义输入出口）。"""
 
-    request_id: str
+    request_id: str = Field(min_length=1)
     kind: HitlKind
     prompt: str
     entity_type: str | None = None
@@ -241,20 +280,20 @@ class HitlRequestEventPayload(_SsePayloadBase):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class AsyncTaskCreatedPayload(_SsePayloadBase):
+class AsyncTaskCreatedPayload(SsePayloadBase):
     """异步后台任务创建事件负载。"""
 
-    task_uid: str
-    task_type: str
+    task_uid: str = Field(min_length=1)
+    task_type: str = Field(min_length=1)
     title: str
     status: TaskStatus
     summary_payload: dict[str, Any] = Field(default_factory=dict)
 
 
-class AsyncTaskUpdatedPayload(_SsePayloadBase):
+class AsyncTaskUpdatedPayload(SsePayloadBase):
     """异步后台任务进度或终态更新负载。"""
 
-    task_uid: str
+    task_uid: str = Field(min_length=1)
     status: TaskStatus
     stage: str | None = None
     progress_pct: StrictInt | None = Field(default=None, ge=0, le=100)
@@ -262,7 +301,7 @@ class AsyncTaskUpdatedPayload(_SsePayloadBase):
     error_message: str | None = None
 
 
-class PhaseChangedPayload(_SsePayloadBase):
+class PhaseChangedPayload(SsePayloadBase):
     """第 19 类事件：水平触发状态机实时阶段跃迁事件负载。"""
 
     from_phase: TurnPhase
@@ -275,7 +314,7 @@ class PhaseChangedPayload(_SsePayloadBase):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class DonePayload(_SsePayloadBase):
+class DonePayload(SsePayloadBase):
     """回合结束终态负载。"""
 
     finish_reason: Literal[
@@ -290,15 +329,16 @@ class DonePayload(_SsePayloadBase):
     reason_detail: str | None = None
     usage: dict[str, Any] = Field(default_factory=dict)
     telemetry: dict[str, Any] | None = None
-    total_ms: StrictInt | None = None
-    total_steps: StrictInt | None = None
-    audit_id: StrictInt | None = None
+    total_ms: StrictInt | None = Field(default=None, ge=0)
+    total_steps: StrictInt | None = Field(default=None, ge=0)
+    # 事件级透传审计主键元信息，TurnSnapshot 不单独持久化
+    audit_id: StrictInt | None = Field(default=None, ge=0)
 
 
-class ErrorPayload(_SsePayloadBase):
+class ErrorPayload(SsePayloadBase):
     """回合异常终态负载。"""
 
-    error_code: str
+    error_code: str = Field(min_length=1)
     message: str
     retryable: StrictBool = False
 
@@ -354,7 +394,7 @@ class SseEventFrame(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     event: SseEventType
-    seq: int
+    seq: StrictInt = Field(ge=1)
     payload: SseEventPayload
 
     def to_sse(self) -> str:
@@ -424,6 +464,8 @@ def parse_sse_frame(raw: str) -> SseEventFrame:
         raise ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段")
 
     model_cls = _PAYLOAD_MODELS[event_name]
+    _reject_wire_snake_case(parsed, model_cls, event_name)
+    _validate_wire_nested_camel(event_name, parsed)
     try:
         payload_obj = model_cls.model_validate(parsed)
     except ValidationError as exc:

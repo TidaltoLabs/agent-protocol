@@ -347,3 +347,52 @@ def test_persisted_models_ignore_unknown_future_fields() -> None:
         {"auditUid": "a1", "runId": "r1", "conversationUid": "c1", "userId": "u1", "toolName": "sql", "futureTool": 9}
     )
     assert tool_audit.audit_uid == "a1"
+
+
+def test_b6_rc_accumulator_monotonicity_and_task_freeze() -> None:
+    """验证 0 帧累加器状态、Error 终态单调保护、charts exclude_none 与 merge_task_record 元数据冻结。"""
+    import pytest
+
+    empty_acc = TurnFrameAccumulator(run_id="r0", conversation_uid="c0", mode="default")
+    assert empty_acc.to_snapshot().status == "idle"
+
+    # done 进入终态后迟到的 error 帧不得覆写 phase
+    acc = TurnFrameAccumulator(run_id="r1", conversation_uid="c1", mode="default")
+    acc.apply(build_sse_frame(1, "run_started", {"runId": "r1", "conversationUid": "c1", "mode": "default"}))
+    acc.apply(build_sse_frame(2, "chart", {"chartId": "c1", "chartType": "bar", "title": "柱图"}))
+    acc.apply(build_sse_frame(3, "phase_changed", {"fromPhase": "ingress", "toPhase": "done", "step": 0}))
+    acc.apply(build_sse_frame(4, "done", {"finishReason": "stop", "usage": {}}))
+    acc.apply(build_sse_frame(5, "error", {"errorCode": "LATE", "message": "late error", "retryable": False}))
+    snap = acc.to_snapshot()
+    assert snap.phase == "done"
+    assert "diagramCode" not in snap.charts[0]
+
+    # merge_task_record 终态冻结 title/summaryPayload/updatedAt 并拒绝非法 progressPct
+    t1 = merge_task_record(
+        None,
+        {
+            "taskUid": "tsk_lock",
+            "taskType": "report",
+            "title": "定稿标题",
+            "status": "succeeded",
+            "progressPct": 100,
+            "summaryPayload": {"ver": 1},
+            "updatedAt": "2026-12-14T10:00:00Z",
+        },
+    )
+    t2 = merge_task_record(
+        t1,
+        {
+            "taskUid": "tsk_lock",
+            "status": "running",
+            "title": "迟到篡改标题",
+            "summaryPayload": {"ver": 2},
+            "updatedAt": "2026-12-14T09:00:00Z",
+        },
+    )
+    assert t2.title == "定稿标题"
+    assert t2.summary_payload == {"ver": 1}
+    assert t2.updated_at == t1.updated_at
+
+    with pytest.raises(ValueError, match="progressPct"):
+        merge_task_record(None, {"taskUid": "tsk_bad", "status": "running", "progressPct": 120})

@@ -236,6 +236,16 @@ def test_step_start_hidden_and_is_meta_contract() -> None:
         'event: done\ndata: {"seq": 12, "finishReason": "stop", "usage": {}, "totalMs": "100"}\n\n',
         'event: hitl_request\ndata: {"seq": 13, "requestId": "h", "kind": "approval", '
         '"prompt": "p", "multiSelect": "true", "options": []}\n\n',
+        'event: run_started\ndata: {"seq": 14, "run_id": "r", "conversationUid": "c", "mode": "m"}\n\n',
+        'event: step_start\ndata: {"seq": 15, "stepId": "", "toolName": "t", "title": "t"}\n\n',
+        'event: hitl_request\ndata: {"seq": 16, "requestId": "h", "kind": "approval", '
+        '"prompt": "p", "options": [{"id": "", "label": "bad"}]}\n\n',
     ):
         with pytest.raises(ProtocolValidationError):
             parse_sse_frame(bad_frame)
+
+    # 跨行未闭合管道符不得吞并后续行
+    from tidaltolabs.agent_protocol import extract_artifact_placeholders
+
+    multiline = "第一行 [[artifact:canvas:a1|desc\n第二行 [[artifact:canvas:a2]] 结尾"
+    assert [(p.artifact_type, p.artifact_id) for p in extract_artifact_placeholders(multiline)] == [("canvas", "a2")]

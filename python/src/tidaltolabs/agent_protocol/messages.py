@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from pydantic.alias_generators import to_camel
 
 MessageRole = Literal["system", "user", "assistant", "tool"]
@@ -62,7 +62,7 @@ class ToolResultBlock(ProtocolModel):
     call_id: str
     name: str
     content: str
-    is_error: bool = False
+    is_error: StrictBool = False
 
 
 class ImageBlock(ProtocolModel):

@@ -1,5 +1,5 @@
 const CHART_PLACEHOLDER_RE = /\[\[chart:([A-Za-z0-9_-]+)\]\]/g;
-const ARTIFACT_PLACEHOLDER_RE = /\[\[artifact:([A-Za-z0-9_-]+):([A-Za-z0-9_.-]+)(?:\|[^\]]*)?\]\]/g;
+const ARTIFACT_PLACEHOLDER_RE = /\[\[artifact:([A-Za-z0-9_-]+):([A-Za-z0-9_.-]+)(?:\|[^\]\r\n]*)?\]\]/g;
 
 export interface ArtifactPlaceholder {
   artifactType: string;
