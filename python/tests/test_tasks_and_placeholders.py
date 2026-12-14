@@ -62,31 +62,38 @@ def test_chart_placeholder_extract_and_strip() -> None:
     assert "\n\n\n" not in cleaned
 
 
-def test_v030_hitl_promotion_and_merge_task_record() -> None:
-    """验证 0.3.0 HITL candidates 自动升格、pending->queued 归一化与任务增量合并防回退。"""
+def test_hitl_payload_and_merge_task_record() -> None:
+    """验证 HITL 扁平契约、严格 TaskStatus 校验与任务增量合并防回退。"""
+    import pytest
+
+    from tidaltolabs.agent_protocol import HitlResolution
+
     hitl = HitlRequestPayload.model_validate(
         {
             "requestId": "req_d1",
             "kind": "disambiguation",
+            "entityType": "org",
             "prompt": "请选择目标指标或主体",
-            "metadata": {
-                "entityType": "org",
-                "candidates": [
-                    {"code": "org_1", "name": "第一采油厂", "description": "主厂区"},
-                    {"id": "org_2", "label": "第二采油厂"},
-                ],
-            },
+            "options": [
+                {"id": "org_1", "label": "第一采油厂", "description": "主厂区"},
+                {"id": "org_2", "label": "第二采油厂"},
+            ],
         }
     )
     assert hitl.entity_type == "org"
     assert [opt.id for opt in hitl.options] == ["org_1", "org_2"]
     assert hitl.options[0].label == "第一采油厂"
 
-    assert normalize_task_status("pending") == "queued"
+    res = HitlResolution(request_id="req_d1", selected_option_id="org_1", action="confirm")
+    assert res.model_dump(by_alias=True)["selectedOptionId"] == "org_1"
+
+    assert normalize_task_status(" QUEUED ") == "queued"
+    with pytest.raises(ValueError, match="pending"):
+        normalize_task_status("pending")
 
     created = merge_task_record(
         None,
-        {"taskUid": "tsk_9", "taskType": "excel_export", "title": "全量导出", "status": "pending"},
+        {"taskUid": "tsk_9", "taskType": "excel_export", "title": "全量导出", "status": "queued"},
     )
     assert created.status == "queued"
 

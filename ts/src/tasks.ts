@@ -34,43 +34,27 @@ const VALID_TASK_STATUSES = new Set<string>([
 
 const TERMINAL_TASK_STATUSES = new Set<string>(["succeeded", "failed", "cancelled", "interrupted", "expired"]);
 
-const GUARD_SOURCE_ALIASES: Record<string, GuardSource> = {
-  rule: "rule",
-  rule_fast_allow: "rule",
-  fast_path: "rule",
-  safety_lexical: "rule",
-  decision_model: "decision_model",
-  d3: "decision_model",
-  system1_d3: "decision_model",
-  system1: "decision_model",
-  llm_fallback: "llm_fallback",
-  llm: "llm_fallback",
-  safety_semantic: "llm_fallback",
-  fail_open: "fail_open"
-};
+const VALID_GUARD_SOURCES = new Set<string>(["rule", "decision_model", "llm_fallback", "fail_open"]);
 
 /**
- * 将历史或扩展守卫来源别名归一化为标准 `GuardSource`，未命中返回 null。
+ * 校验并归一化标准 `GuardSource`，空值或非法值返回 null（与 Python 端严格对齐）。
  */
 export function normalizeGuardSource(raw: unknown): GuardSource | null {
   if (raw === null || raw === undefined) {
     return null;
   }
   const clean = String(raw).trim().toLowerCase();
-  if (!clean) {
+  if (!clean || !VALID_GUARD_SOURCES.has(clean)) {
     return null;
   }
-  return GUARD_SOURCE_ALIASES[clean] ?? null;
+  return clean as GuardSource;
 }
 
 /**
- * 将历史任务状态别名 `pending` 归一化为标准 `queued`。
+ * 将 TaskStatus 输入归一化为标准小写枚举，非法值抛出异常（与 Python 端同源）。
  */
 export function normalizeTaskStatus(raw: string): TaskStatus {
   const clean = String(raw).trim().toLowerCase();
-  if (clean === "pending") {
-    return "queued";
-  }
   if (!VALID_TASK_STATUSES.has(clean)) {
     throw new Error(`非法 TaskStatus: ${raw}`);
   }
@@ -147,6 +131,16 @@ export interface HitlRequestPayload {
   metadata?: Record<string, unknown>;
 }
 
+export interface HitlResolution {
+  requestId: string;
+  selectedOptionId?: string | null;
+  selectedOptionIds?: string[];
+  approved?: boolean | null;
+  action?: HitlAction | null;
+  customInput?: string | null;
+  payload?: Record<string, unknown>;
+}
+
 /**
  * 安全增量合并异步任务状态帧，保留已有上下文非空字段并屏蔽终态后迟到的活跃状态回退。
  */
@@ -154,7 +148,7 @@ export function mergeTaskRecord(
   prev: AsyncTaskRecord | undefined | null,
   patch: Partial<Omit<AsyncTaskRecord, "status">> & {
     taskUid?: string;
-    status?: TaskStatus | "pending" | string;
+    status?: TaskStatus | string;
   }
 ): AsyncTaskRecord {
   const taskUid = patch.taskUid ?? prev?.taskUid ?? "";

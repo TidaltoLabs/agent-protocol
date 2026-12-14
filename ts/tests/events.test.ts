@@ -139,8 +139,7 @@ describe("SSE v1 帧解析与序列化", () => {
     }
   });
 
-  it("0.3.0 扁平化与 17 类事件对称强校验应生效", () => {
-    // 1. spaceCode 兼容归一到 scopeCode，disambiguation + candidates 自动升格，pending -> queued
+  it("1.0 扁平化与 17 类事件对称强校验应生效（严格 camelCase，不兼容 spaceCode/candidates/pending）", () => {
     const tbl = parseSseFrame(
       formatSseFrame("evidence_table", {
         seq: 1,
@@ -149,8 +148,8 @@ describe("SSE v1 帧解析与序列化", () => {
         columns: ["a"],
         rows: [[1]],
         totalRows: 1,
-        spaceCode: "org.exam",
-        spaceName: "体检域"
+        scopeCode: "org.exam",
+        scopeName: "体检域"
       })
     );
     const tblPayload = tbl.payload as EvidenceTablePayload;
@@ -158,7 +157,7 @@ describe("SSE v1 帧解析与序列化", () => {
     expect(tblPayload.scopeName).toBe("体检域");
 
     const hitl = parseSseFrame(
-      'id: 2\nevent: hitl_request\ndata: {"seq":2,"requestId":"h2","kind":"disambiguation","prompt":"选哪一个","metadata":{"entityType":"person","candidates":[{"id":"p1","name":"张三"}]}}\n\n'
+      'id: 2\nevent: hitl_request\ndata: {"seq":2,"requestId":"h2","kind":"disambiguation","entityType":"person","prompt":"选哪一个","options":[{"id":"p1","label":"张三"}]}\n\n'
     );
     const hitlPayload = hitl.payload as HitlRequestEventPayload;
     expect(hitlPayload.kind).toBe("disambiguation");
@@ -176,8 +175,9 @@ describe("SSE v1 帧解析与序列化", () => {
     expect((done.payload as DonePayload).reasonDetail).toBe("连续失败两次");
 
     // 2. task 归一化与终态防回退
-    expect(normalizeTaskStatus("pending")).toBe("queued");
-    const t1 = mergeTaskRecord(null, { taskUid: "t_1", taskType: "excel_export", title: "导出", status: "pending" });
+    expect(normalizeTaskStatus("queued")).toBe("queued");
+    expect(() => normalizeTaskStatus("pending")).toThrow();
+    const t1 = mergeTaskRecord(null, { taskUid: "t_1", taskType: "excel_export", title: "导出", status: "queued" });
     expect(t1.status).toBe("queued");
     const t2 = mergeTaskRecord(t1, { taskUid: "t_1", status: "succeeded" });
     expect(t2.progressPct).toBe(100);
@@ -231,7 +231,7 @@ describe("SSE v1 帧解析与序列化", () => {
     expect((formHitl.payload as HitlRequestEventPayload).fields).toHaveLength(1);
   });
 
-  it("0.5.0 step_start 应支持 hidden 与 isMeta/is_meta 契约校验", () => {
+  it("1.0 step_start 应严格支持 hidden 与 camelCase isMeta 契约校验", () => {
     const sse = formatSseFrame("step_start", {
       seq: 1,
       stepId: "s_meta",
@@ -244,11 +244,6 @@ describe("SSE v1 帧解析与序列化", () => {
     const payload = parsed.payload as StepStartPayload;
     expect(payload.hidden).toBe(true);
     expect(payload.isMeta).toBe(true);
-
-    const snakeParsed = parseSseFrame(
-      'event: step_start\ndata: {"seq": 2, "stepId": "s_meta_2", "toolName": "search_tools", "title": "检索工具", "hidden": true, "is_meta": true}\n\n'
-    );
-    expect((snakeParsed.payload as StepStartPayload).isMeta).toBe(true);
 
     expect(() =>
       parseSseFrame('event: step_start\ndata: {"seq": 3, "stepId": "s3", "toolName": "t", "title": "x", "hidden": "yes"}\n\n')
@@ -385,12 +380,17 @@ describe("SSE v1 帧解析与序列化", () => {
       'event: phase_changed\ndata: {"seq": 33, "fromPhase": "ingress", "toPhase": "route", "reason": 123}\n\n',
       'event: phase_changed\ndata: {"seq": 34, "fromPhase": "ingress", "toPhase": "route", "timestampMs": 1.5}\n\n',
       'event: error\ndata: {"seq": 35, "errorCode": "E", "message": "m", "retryable": null}\n\n',
-      'event: step_start\ndata: {"seq": 36, "stepId": "s", "toolName": "t", "title": "t", "is_meta": "false"}\n\n',
+      'event: step_start\ndata: {"seq": 36, "stepId": "s", "toolName": "t", "title": "t", "isMeta": "false"}\n\n',
       'event: async_task_updated\ndata: {"seq": 37, "taskUid": "t1", "status": "running", "progressPct": 12.5}\n\n',
       'event: context_compacted\ndata: {"seq": 38, "beforeTokens": 100.5, "afterTokens": 50}\n\n',
       'event: context_compacted\ndata: {"seq": 42, "beforeTokens": 100, "afterTokens": 50, "keptMessages": null}\n\n',
       'event: step_end\ndata: {"seq": 39, "stepId": "s1", "status": "ok", "latencyMs": 1.2}\n\n',
-      'event: evidence_table\ndata: {"seq": 40, "tableId": "t1", "title": "t", "columns": [], "rows": [], "totalRows": 2.5}\n\n'
+      'event: evidence_table\ndata: {"seq": 40, "tableId": "t1", "title": "t", "columns": [], "rows": [], "totalRows": 2.5}\n\n',
+      'event: run_started\ndata: {"seq": 43, "runId": "r", "conversationUid": "c", "mode": "m", "resumedFromSeq": 1.5}\n\n',
+      'event: step_start\ndata: {"seq": 44, "stepId": "s", "toolName": "t", "title": "t", "stepIndex": "1"}\n\n',
+      'event: done\ndata: {"seq": 45, "finishReason": "stop", "usage": {}, "totalMs": "100"}\n\n',
+      'event: hitl_request\ndata: {"seq": 46, "requestId": "h", "kind": "approval", "prompt": "p", "multiSelect": "true", "options": []}\n\n',
+      'event: hitl_request\ndata: {"seq": 47, "requestId": "h2", "kind": "form", "prompt": "p", "options": [], "fields": [{"name": "a", "label": "b", "required": "true"}]}\n\n'
     ]) {
       expect(() => parseSseFrame(badSse)).toThrow(ProtocolValidationError);
     }

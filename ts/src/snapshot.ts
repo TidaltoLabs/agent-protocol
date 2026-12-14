@@ -1,16 +1,6 @@
 import type { TurnPhase } from "./phases.js";
 import type { AsyncTaskRecord, HitlRequestPayload } from "./tasks.js";
 
-export {
-  ALLOWED_TRANSITIONS,
-  TERMINAL_TURN_PHASES,
-  TURN_PHASES,
-  isAllowedTransition,
-  isTurnPhase,
-  validateTransition,
-  type TurnPhase
-} from "./phases.js";
-
 export type TurnSnapshotStatus =
   | "idle"
   | "streaming"
@@ -59,6 +49,10 @@ export interface SnapshotStepRecord {
   stepIndex?: number | null;
   phase?: string | null;
   category?: string | null;
+  toolCallId?: string | null;
+  parentStepId?: string | null;
+  subagentId?: string | null;
+  subagentTitle?: string | null;
   status: "running" | "ok" | "error" | "cached" | "blocked" | "warn";
   latencyMs?: number;
   ok?: boolean | null;

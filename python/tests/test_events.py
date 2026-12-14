@@ -79,7 +79,7 @@ def test_parse_all_19_valid_events() -> None:
                 "columns": ["A"],
                 "rows": [{"A": 1}],
                 "totalRows": 1,
-                "spaceCode": "org.exam",
+                "scopeCode": "org.exam",
                 "maskedColumns": ["id_no"],
             },
         ),
@@ -159,8 +159,8 @@ def test_golden_fixture_file_if_present() -> None:
             assert exc.value.error_code == case["expectedError"]
 
 
-def test_build_sse_frame_to_sse_and_v030_fields() -> None:
-    """验证 build_sse_frame / to_sse 零往返构建及 0.3.0 scopeCode/circuit_breaker 契约。"""
+def test_build_sse_frame_to_sse_and_v1_fields() -> None:
+    """验证 build_sse_frame / to_sse 零往返构建及 scopeCode/circuit_breaker 契约。"""
     tbl = build_sse_frame(
         5,
         "evidence_table",
@@ -170,15 +170,13 @@ def test_build_sse_frame_to_sse_and_v030_fields() -> None:
             "columns": ["指标"],
             "rows": [[1]],
             "totalRows": 1,
-            "spaceCode": "org.health",
-            "spaceName": "健康域",
+            "scopeCode": "org.health",
+            "scopeName": "健康域",
         },
     )
     assert isinstance(tbl.payload, EvidenceTablePayload)
     assert tbl.payload.scope_code == "org.health"
-    assert tbl.payload.space_code == "org.health"
     assert tbl.payload.scope_name == "健康域"
-    assert tbl.payload.space_name == "健康域"
     sse_str = tbl.to_sse()
     assert sse_str.startswith("id: 5\nevent: evidence_table\n")
     assert '"scopeCode": "org.health"' in sse_str
@@ -228,11 +226,16 @@ def test_step_start_hidden_and_is_meta_contract() -> None:
         'event: phase_changed\ndata: {"seq": 4, "fromPhase": "ingress", "toPhase": "route", "step": true}\n\n',
         'event: phase_changed\ndata: {"seq": 5, "fromPhase": "ingress", "toPhase": "route", "isSubagent": "false"}\n\n',
         'event: error\ndata: {"seq": 6, "errorCode": "E", "message": "m", "retryable": null}\n\n',
-        'event: step_start\ndata: {"seq": 7, "stepId": "s", "toolName": "t", "title": "t", "is_meta": "false"}\n\n',
+        'event: step_start\ndata: {"seq": 7, "stepId": "s", "toolName": "t", "title": "t", "isMeta": "false"}\n\n',
         'event: step_retry\ndata: {"seq": 8, "stepId": "s", "attempt": true, "maxAttempts": 2, "reasonCode": "R"}\n\n',
         'event: subagent_step\ndata: {"seq": 9, "parentStepId": "p", "subagentId": "sa", '
         '"subagentTitle": "S", "stepId": "1", "status": "ok", "title": "t", "ok": "false"}\n\n',
         'event: context_compacted\ndata: {"seq": 10, "beforeTokens": true, "afterTokens": 0}\n\n',
+        'event: run_started\ndata: {"seq": 11, "runId": "r", "conversationUid": "c", '
+        '"mode": "m", "resumedFromSeq": "1"}\n\n',
+        'event: done\ndata: {"seq": 12, "finishReason": "stop", "usage": {}, "totalMs": "100"}\n\n',
+        'event: hitl_request\ndata: {"seq": 13, "requestId": "h", "kind": "approval", '
+        '"prompt": "p", "multiSelect": "true", "options": []}\n\n',
     ):
         with pytest.raises(ProtocolValidationError):
             parse_sse_frame(bad_frame)

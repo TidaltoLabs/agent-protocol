@@ -11,9 +11,10 @@ import {
 } from "../src/index.js";
 
 describe("M06 beta.4 protocol hardening", () => {
-  it("支持 TaskStatus expired 与终态单调保护（含 interrupted）", () => {
+  it("支持 TaskStatus expired 与终态单调保护（含 interrupted），拒绝 0.x pending 别名", () => {
     expect(normalizeTaskStatus("expired")).toBe("expired");
-    expect(normalizeTaskStatus("pending")).toBe("queued");
+    expect(normalizeTaskStatus(" QUEUED ")).toBe("queued");
+    expect(() => normalizeTaskStatus("pending")).toThrow();
     expect(() => normalizeTaskStatus("unknown_status")).toThrow();
     const expiredTask = {
       taskUid: "t_exp",
@@ -102,17 +103,21 @@ describe("M06 beta.4 protocol hardening", () => {
     ).toThrow();
   });
 
-  it("normalizeGuardSource 归一化历史与内部别名", () => {
-    expect(normalizeGuardSource("rule_fast_allow")).toBe("rule");
-    expect(normalizeGuardSource("fast_path")).toBe("rule");
-    expect(normalizeGuardSource("d3")).toBe("decision_model");
-    expect(normalizeGuardSource("llm")).toBe("llm_fallback");
+  it("normalizeGuardSource 严格收口 4 个标准枚举，拒绝 0.x 旧别名", () => {
+    expect(normalizeGuardSource(" RULE ")).toBe("rule");
+    expect(normalizeGuardSource("decision_model")).toBe("decision_model");
+    expect(normalizeGuardSource("llm_fallback")).toBe("llm_fallback");
+    expect(normalizeGuardSource("fail_open")).toBe("fail_open");
+    expect(normalizeGuardSource("rule_fast_allow")).toBeNull();
+    expect(normalizeGuardSource("fast_path")).toBeNull();
+    expect(normalizeGuardSource("d3")).toBeNull();
+    expect(normalizeGuardSource("llm")).toBeNull();
     expect(normalizeGuardSource("unknown_src")).toBeNull();
     expect(normalizeGuardSource("")).toBeNull();
     expect(normalizeGuardSource(null)).toBeNull();
   });
 
-  it("hitl_request 默认开启 allowCustomInput 且支持 subagent_step warn 状态", () => {
+  it("hitl_request 默认开启 allowCustomInput 且严格使用 camelCase，支持 subagent_step warn 状态", () => {
     const f1 = parseSseFrame(
       'id: 1\nevent: hitl_request\ndata: {"seq":1,"requestId":"r1","kind":"disambiguation","prompt":"请选择","options":[]}\n\n'
     );
@@ -124,7 +129,7 @@ describe("M06 beta.4 protocol hardening", () => {
     expect((f2.payload as { status: string }).status).toBe("warn");
 
     const f3 = parseSseFrame(
-      'id: 3\nevent: hitl_request\ndata: {"seq":3,"requestId":"r3","kind":"form","prompt":"p","fields":[{"name":"c","label":"列","field_type":"multiselect","allow_custom":true}]}\n\n'
+      'id: 3\nevent: hitl_request\ndata: {"seq":3,"requestId":"r3","kind":"form","prompt":"p","fields":[{"name":"c","label":"列","fieldType":"multiselect","allowCustom":true}]}\n\n'
     );
     const fields = (f3.payload as { fields?: Array<{ fieldType?: string; allowCustom?: boolean }> }).fields;
     expect(fields?.[0]?.fieldType).toBe("multiselect");

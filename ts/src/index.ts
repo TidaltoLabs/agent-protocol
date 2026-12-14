@@ -81,6 +81,7 @@ export type {
   HitlKind,
   HitlOption,
   HitlRequestPayload,
+  HitlResolution,
   TaskStatus,
   TurnUsage
 } from "./tasks.js";

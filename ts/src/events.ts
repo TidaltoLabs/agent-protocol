@@ -153,10 +153,6 @@ export interface EvidenceTablePayload extends SsePayloadBase {
   exportTicket?: string | null;
   scopeCode?: string | null;
   scopeName?: string | null;
-  /** @deprecated 请优先读取 `scopeCode`；解析时自动兼容归一。 */
-  spaceCode?: string | null;
-  /** @deprecated 请优先读取 `scopeName`；解析时自动兼容归一。 */
-  spaceName?: string | null;
   maskedColumns?: string[];
 }
 
@@ -291,6 +287,30 @@ function assertNonNegInteger(rec: Record<string, unknown>, field: string): void 
   }
 }
 
+function assertOptionalInteger(rec: Record<string, unknown>, field: string, eventName: string): void {
+  const val = rec[field];
+  if (val !== undefined && val !== null && (typeof val !== "number" || !Number.isInteger(val))) {
+    throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${eventName}.${field} 必须为整数或 null`);
+  }
+}
+
+function assertOptionalBoolean(
+  rec: Record<string, unknown>,
+  field: string,
+  eventName: string,
+  allowNull = false
+): void {
+  const val = rec[field];
+  if (val === undefined) return;
+  if (allowNull && val === null) return;
+  if (typeof val !== "boolean") {
+    throw new ProtocolValidationError(
+      "INVALID_JSON_PAYLOAD",
+      `${eventName}.${field} 必须为布尔值${allowNull ? "或 null" : ""}`
+    );
+  }
+}
+
 function assertPlainObject(val: unknown, field: string): void {
   if (!val || typeof val !== "object" || Array.isArray(val)) {
     throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `SSE 负载字段 ${field} 必须为 JSON 对象`);
@@ -304,8 +324,13 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       assertString(rec, "runId", false);
       assertString(rec, "conversationUid", false);
       assertString(rec, "mode", false);
+      assertOptionalInteger(rec, "resumedFromSeq", "run_started");
       break;
     case "thinking_delta":
+      assertString(rec, "delta", true);
+      assertOptionalInteger(rec, "elapsedMs", "thinking_delta");
+      assertOptionalBoolean(rec, "done", "thinking_delta");
+      break;
     case "content_delta":
       assertString(rec, "delta", true);
       break;
@@ -322,20 +347,9 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       assertString(rec, "stepId", false);
       assertString(rec, "toolName", false);
       assertString(rec, "title", false);
-      if (rec.isMeta === undefined && rec.is_meta !== undefined) {
-        rec.isMeta = rec.is_meta;
-        delete rec.is_meta;
-      }
-      if (rec.hidden !== undefined) {
-        if (typeof rec.hidden !== "boolean") {
-          throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "step_start.hidden 必须为布尔值");
-        }
-      }
-      if (rec.isMeta !== undefined) {
-        if (typeof rec.isMeta !== "boolean") {
-          throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "step_start.isMeta 必须为布尔值");
-        }
-      }
+      assertOptionalInteger(rec, "stepIndex", "step_start");
+      assertOptionalBoolean(rec, "hidden", "step_start");
+      assertOptionalBoolean(rec, "isMeta", "step_start");
       break;
     case "step_retry":
       assertString(rec, "stepId", false);
@@ -353,6 +367,8 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 step_end.status: ${String(rec.status)}`);
       }
       assertNonNegInteger(rec, "latencyMs");
+      assertOptionalBoolean(rec, "ok", "step_end", true);
+      assertOptionalBoolean(rec, "masked", "step_end");
       break;
     case "subagent_step":
       assertString(rec, "parentStepId", false);
@@ -365,18 +381,6 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
           "INVALID_JSON_PAYLOAD",
           `非法 subagent_step.status: ${String(rec.status)}`
         );
-      }
-      if (rec.toolName === undefined && rec.tool_name !== undefined) {
-        rec.toolName = rec.tool_name;
-      }
-      if (rec.latencyMs === undefined && rec.latency_ms !== undefined) {
-        rec.latencyMs = rec.latency_ms;
-      }
-      if (rec.errorCode === undefined && rec.error_code !== undefined) {
-        rec.errorCode = rec.error_code;
-      }
-      if (rec.argsSummary === undefined && rec.args_summary !== undefined) {
-        rec.argsSummary = rec.args_summary;
       }
       if (rec.toolName !== undefined && rec.toolName !== null) {
         assertString(rec, "toolName", false);
@@ -428,13 +432,7 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "evidence_table 必须包含数组 columns 与 rows");
       }
       assertNonNegInteger(rec, "totalRows");
-      const sc = rec.scopeCode ?? rec.spaceCode;
-      const sn = rec.scopeName ?? rec.spaceName;
-      if (sc !== undefined && rec.scopeCode === undefined) rec.scopeCode = sc;
-      if (sn !== undefined && rec.scopeName === undefined) rec.scopeName = sn;
-      delete rec.spaceCode;
-      delete rec.spaceName;
-      delete rec.tables;
+      assertOptionalBoolean(rec, "truncated", "evidence_table");
       break;
     }
     case "evidence_meta":
@@ -448,36 +446,8 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
       if (typeof rec.kind !== "string" || !HITL_KINDS.has(rec.kind)) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 hitl_request.kind: ${String(rec.kind)}`);
       }
-      const meta =
-        rec.metadata && typeof rec.metadata === "object" && !Array.isArray(rec.metadata)
-          ? (rec.metadata as Record<string, unknown>)
-          : null;
-      if ((!Array.isArray(rec.options) || rec.options.length === 0) && meta && Array.isArray(meta.candidates)) {
-        const knownKeys = new Set(["id", "code", "value", "label", "name", "title", "description"]);
-        rec.options = meta.candidates
-          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-          .map((item, idx) => {
-            const id = String(item.id ?? item.code ?? item.value ?? `opt_${idx + 1}`);
-            const label = String(item.label ?? item.name ?? item.title ?? id);
-            const extra: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(item)) {
-              if (!knownKeys.has(k)) {
-                extra[k] = v;
-              }
-            }
-            return {
-              id,
-              label,
-              ...(item.description !== undefined ? { description: String(item.description) } : {}),
-              ...(Object.keys(extra).length > 0 ? { metadata: extra } : {})
-            };
-          });
-      }
       if (!Array.isArray(rec.options)) {
         rec.options = [];
-      }
-      if (rec.entityType === undefined && meta && typeof meta.entityType === "string") {
-        rec.entityType = meta.entityType;
       }
       if (rec.fields !== undefined) {
         if (!Array.isArray(rec.fields)) {
@@ -487,40 +457,20 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
           if (!item || typeof item !== "object" || Array.isArray(item)) {
             throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.fields 成员必须为对象");
           }
-          const f = { ...(item as Record<string, unknown>) };
-          if (f.fieldType === undefined && f.field_type !== undefined) {
-            f.fieldType = f.field_type;
-            delete f.field_type;
-          }
-          if (f.defaultValue === undefined && f.default_value !== undefined) {
-            f.defaultValue = f.default_value;
-            delete f.default_value;
-          }
-          if (f.allowCustom === undefined && f.allow_custom !== undefined) {
-            f.allowCustom = f.allow_custom;
-            delete f.allow_custom;
-          }
-          if (f.allowCustom !== undefined && typeof f.allowCustom !== "boolean") {
-            throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.fields[].allowCustom 必须为布尔值");
-          }
+          const f = item as Record<string, unknown>;
+          assertOptionalBoolean(f, "required", "hitl_request.fields[]");
+          assertOptionalBoolean(f, "allowCustom", "hitl_request.fields[]");
           return f;
         });
       }
+      assertOptionalBoolean(rec, "multiSelect", "hitl_request");
       if (rec.initialValues !== undefined) {
         assertPlainObject(rec.initialValues, "initialValues");
-      }
-      if (rec.allowCustomInput === undefined && rec.allow_custom_input !== undefined) {
-        rec.allowCustomInput = rec.allow_custom_input;
-        delete rec.allow_custom_input;
       }
       if (rec.allowCustomInput === undefined) {
         rec.allowCustomInput = true;
       } else if (typeof rec.allowCustomInput !== "boolean") {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.allowCustomInput 必须为布尔值");
-      }
-      if (rec.customInputLabel === undefined && rec.custom_input_label !== undefined) {
-        rec.customInputLabel = rec.custom_input_label;
-        delete rec.custom_input_label;
       }
       if (
         rec.customInputLabel !== undefined &&
@@ -528,10 +478,6 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
         typeof rec.customInputLabel !== "string"
       ) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", "hitl_request.customInputLabel 必须为字符串或 null");
-      }
-      if (rec.customInputPlaceholder === undefined && rec.custom_input_placeholder !== undefined) {
-        rec.customInputPlaceholder = rec.custom_input_placeholder;
-        delete rec.custom_input_placeholder;
       }
       if (
         rec.customInputPlaceholder !== undefined &&
@@ -611,6 +557,9 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
         rec.usage = {};
       }
       assertPlainObject(rec.usage, "usage");
+      assertOptionalInteger(rec, "totalMs", "done");
+      assertOptionalInteger(rec, "totalSteps", "done");
+      assertOptionalInteger(rec, "auditId", "done");
       break;
     case "error":
       assertString(rec, "errorCode", false);

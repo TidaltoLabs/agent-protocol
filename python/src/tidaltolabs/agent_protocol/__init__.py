@@ -6,7 +6,7 @@ from tidaltolabs.agent_protocol.audit import (
     TurnAuditRecord,
     TurnAuditStatus,
 )
-from tidaltolabs.agent_protocol.errors import InvalidTransitionError, ProtocolValidationError
+from tidaltolabs.agent_protocol.errors import InvalidTransitionError, ProtocolErrorCode, ProtocolValidationError
 from tidaltolabs.agent_protocol.events import (
     ALLOWED_EVENTS,
     AsyncTaskCreatedPayload,
@@ -48,6 +48,15 @@ from tidaltolabs.agent_protocol.messages import (
     ToolCallBlock,
     ToolResultBlock,
 )
+from tidaltolabs.agent_protocol.phases import (
+    ALLOWED_TRANSITIONS,
+    TERMINAL_TURN_PHASES,
+    TURN_PHASES,
+    TurnPhase,
+    is_allowed_transition,
+    is_turn_phase,
+    validate_transition,
+)
 from tidaltolabs.agent_protocol.placeholders import (
     ArtifactPlaceholder,
     extract_artifact_placeholders,
@@ -56,21 +65,14 @@ from tidaltolabs.agent_protocol.placeholders import (
     strip_dangling_chart_placeholders,
 )
 from tidaltolabs.agent_protocol.snapshot import (
-    ALLOWED_TRANSITIONS,
-    TERMINAL_TURN_PHASES,
-    TURN_PHASES,
     CustomArtifactRecord,
     SnapshotStepRecord,
     SnapshotStepRetryRecord,
     SnapshotSubagentStepRecord,
     TransitionRecord,
     TurnFrameAccumulator,
-    TurnPhase,
     TurnSnapshot,
     TurnSnapshotStatus,
-    is_allowed_transition,
-    is_turn_phase,
-    validate_transition,
 )
 from tidaltolabs.agent_protocol.tasks import (
     ArtifactRef,
@@ -83,6 +85,7 @@ from tidaltolabs.agent_protocol.tasks import (
     HitlKind,
     HitlOption,
     HitlRequestPayload,
+    HitlResolution,
     TaskStatus,
     TurnUsage,
     merge_task_record,
@@ -90,7 +93,7 @@ from tidaltolabs.agent_protocol.tasks import (
     normalize_task_status,
 )
 
-__version__ = "1.0.0b4"
+__version__ = "1.0.0b6"
 
 __all__ = [
     "__version__",
@@ -123,11 +126,13 @@ __all__ = [
     "HitlOption",
     "HitlRequestEventPayload",
     "HitlRequestPayload",
+    "HitlResolution",
     "ImageBlock",
     "InvalidTransitionError",
     "MessageRole",
     "PersistedProtocolModel",
     "PhaseChangedPayload",
+    "ProtocolErrorCode",
     "ProtocolModel",
     "ProtocolValidationError",
     "RunStartedPayload",

@@ -6,14 +6,14 @@
 
 | 包名 | 运行时 | 当前预发布版 | 稳定频道 (`latest`) | 目录 | 用途 |
 | --- | --- | --- | --- | --- | --- |
-| `tidaltolabs-agent-protocol` | Python `>=3.10` (Pydantic v2) | `1.0.0b1`（PEP 440） | `0.5.1` | `python/` | 后端 SSE v1 帧构建/校验、Canonical 消息、状态机快照、双审计与任务模型 |
-| `@tidaltolabs/agent-protocol` | TypeScript / Node `>=22` | `1.0.0-beta.1`（`beta` tag） | `0.5.1` | `ts/` | 前端零依赖 SSE v1 帧解析/序列化、占位符工具与同源类型声明 |
+| `tidaltolabs-agent-protocol` | Python `>=3.10` (Pydantic v2) | `1.0.0b6`（PEP 440） | `0.5.1` | `python/` | 后端 SSE v1 帧构建/校验、Canonical 消息、状态机快照、双审计与任务模型 |
+| `@tidaltolabs/agent-protocol` | TypeScript / Node `>=22` | `1.0.0-beta.6`（`beta` tag） | `0.5.1` | `ts/` | 前端零依赖 SSE v1 帧解析/序列化、占位符工具与同源类型声明 |
 
-> 安装 `v1.0.0-beta.1` 预发布版本时，Python 端需使用 `--pre` 或显式 `==1.0.0b1` / `>=1.0.0b1`，Node 端需显式指定 `@beta` 或 `@1.0.0-beta.1`。
+> 安装 `v1.0.0-beta.6` 预发布版本时，Python 端需使用 `--pre` 或显式 `==1.0.0b6` / `>=1.0.0b6`，Node 端需显式指定 `@beta` 或 `@1.0.0-beta.6`。
 
 ## 协议核心规范
 
-### 1. SSE v1 18 类流式事件帧（全部强制携带正整数 `seq`）
+### 1. SSE v1 19 类流式事件帧（全部强制携带正整数 `seq`）
 
 | 事件名 | 关键负载字段 | 触发时机与语义 |
 | --- | --- | --- |
@@ -28,23 +28,24 @@
 | `subagent_step` | `parentStepId`, `subagentId`, `subagentTitle`, `stepId`, `status`, `title`, `summary?`, `toolName?`, `latencyMs?`, `ok?`, `errorCode?`, `argsSummary?` | 同构子代理嵌套步骤实时投影 |
 | `chart` | `chartId`, `chartType`, `title`, `option`, `diagramCode?` | 内联 ECharts/结构图证据产物 |
 | `custom_artifact` | `artifactId`, `artifactType`, `title`, `mode` (`replace`/`merge`/`append`), `data`, `schemaVersion?`, `metadata?` | 开放自定义交付物事件 |
-| `evidence_table` | `tableId`, `title`, `columns`, `rows`, `totalRows`, `scopeCode?`, `scopeName?`, `truncated?`, `exportTicket?`, `maskedColumns?` | 结构化明细表格证据（自动兼容旧别名 `spaceCode`/`spaceName`） |
+| `evidence_table` | `tableId`, `title`, `columns`, `rows`, `totalRows`, `scopeCode?`, `scopeName?`, `truncated?`, `exportTicket?`, `maskedColumns?` | 结构化明细表格证据（统一标准 `scopeCode`/`scopeName`） |
 | `evidence_meta` | `citations`, `sqlTrace?`, `metadata?` | 引用来源与 SQL 溯源元数据 |
-| `hitl_request` | `requestId`, `kind` (`clarification`/`disambiguation`/`approval`/`form`), `prompt`, `entityType?`, `options`, `fields?`, `initialValues?`, `submitLabel?`, `multiSelect?` | 人工澄清、实体消歧、高风险审批、多选或结构化动态表单暂停卡 |
-| `async_task_created` | `taskUid`, `taskType`, `title`, `status`, `summaryPayload?` | 异步后台长任务创建事件（兼容 `pending -> queued`） |
+| `hitl_request` | `requestId`, `kind` (`clarification`/`disambiguation`/`approval`/`form`), `prompt`, `entityType?`, `options`, `fields?`, `initialValues?`, `submitLabel?`, `multiSelect?`, `allowCustomInput?` | 人工澄清、实体消歧、高风险审批、多选或结构化动态表单暂停卡 |
+| `async_task_created` | `taskUid`, `taskType`, `title`, `status`, `summaryPayload?` | 异步后台长任务创建事件 |
 | `async_task_updated` | `taskUid`, `status`, `stage?`, `progressPct?`, `artifact?`, `errorMessage?` | 异步任务阶段推进及产物交付终态 |
-| `done` | `finishReason` (`stop`/`max_steps`/`cancelled`/`hitl_paused`/`refused`/`disambiguation_required`/`circuit_breaker`), `reasonDetail?`, `usage`, `telemetry?`, `totalMs?`, `totalSteps?`, `auditId?` | 回合正常/暂停/熔断/中止终态帧（`telemetry` 可承载 `phase` 与 `transitions`） |
+| `phase_changed` | `fromPhase`, `toPhase`, `step?`, `reason?`, `isSubagent?`, `subagentId?`, `timestampMs?`, `metadata?` | 第 19 类事件：12 态水平触发状态机实时阶段跃迁事件 |
+| `done` | `finishReason` (`stop`/`max_steps`/`cancelled`/`hitl_paused`/`refused`/`disambiguation_required`/`circuit_breaker`), `reasonDetail?`, `usage`, `telemetry?`, `totalMs?`, `totalSteps?`, `auditId?` | 回合正常/暂停/熔断/中止终态帧 |
 | `error` | `errorCode`, `message`, `retryable` | 回合异常终态帧 |
 
 ### 2. 水平触发状态机契约（`TurnPhase` / `TransitionRecord` / `TurnSnapshot`）
-- **`TurnPhase`（11 态）**：`"ingress"` | `"route"` | `"reconcile"` | `"call_llm"` | `"act_tools"` | `"exit_gate"` | `"parked_hitl"` | `"finalize"` | `"done"` | `"failed"` | `"cancelled"`。
+- **`TurnPhase`（12 态）**：`"ingress"` | `"route"` | `"reconcile"` | `"call_llm"` | `"act_tools"` | `"exit_gate"` | `"synthesis"` | `"parked_hitl"` | `"finalize"` | `"done"` | `"failed"` | `"cancelled"`。
 - **`TransitionRecord`**：记录状态跃迁轨迹（`fromPhase`, `toPhase`, `step`, `reason`, `timestampMs?`, `metadata`）。
-- **`TurnSnapshot` & `TurnFrameAccumulator`**：Python 端可通过 `TurnFrameAccumulator` 将单轮 SSE 流式事件无损聚合为与历史持久化同构的 `TurnSnapshot`（包含 `phase`、`transitions`、`steps`、`charts`、`tables`、`customArtifacts` 等），前端 `@tidaltolabs/agent-state` 可对流式帧与落库快照执行同构归约与水合。
+- **`TurnSnapshot` & `TurnFrameAccumulator`**：Python 端可通过 `TurnFrameAccumulator` 将单轮 SSE 流式事件无损聚合为与历史持久化同构的 `TurnSnapshot`（包含 `phase`、`transitions`、`steps`、`charts`、`evidenceTables`、`customArtifacts` 等），前端 `@tidaltolabs/agent-state` 可对流式帧与落库快照执行同构归约与水合。
 
 ### 3. Canonical 6 类消息块、双审计与任务归一化
 - **`CanonicalMessage`**：统一承载 `text`、`thinking`、`tool_call`、`tool_result`、`image`、`artifact_ref`。
 - **双审计契约**：`TurnAuditRecord`（回合级耗时、Token、状态 `TurnAuditStatus`）与 `ToolAuditRecord`（工具级入参/输出脱敏摘要与 `ToolAuditStatus`）。
-- **任务原语**：`normalize_task_status` / `normalizeTaskStatus`（将遗留 `pending` 归一为 `queued`）与 `merge_task_record` / `mergeTaskRecord`（保证终态防回退与有序字段覆盖）。
+- **任务原语**：`normalize_task_status` / `normalizeTaskStatus`（严格校验 7 类标准 `TaskStatus`）与 `merge_task_record` / `mergeTaskRecord`（保证终态防回退与有序字段覆盖）。
 
 ### 4. 内联占位符契约
 - 图表占位符：`[[chart:<chartId>]]`（`extract_chart_placeholders` / `strip_dangling_chart_placeholders`）。

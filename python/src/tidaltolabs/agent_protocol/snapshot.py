@@ -30,13 +30,9 @@ from tidaltolabs.agent_protocol.events import (
 )
 from tidaltolabs.agent_protocol.messages import PersistedProtocolModel
 from tidaltolabs.agent_protocol.phases import (
-    ALLOWED_TRANSITIONS,
     TERMINAL_TURN_PHASES,
-    TURN_PHASES,
     TurnPhase,
-    is_allowed_transition,
     is_turn_phase,
-    validate_transition,
 )
 from tidaltolabs.agent_protocol.placeholders import (
     strip_dangling_artifact_placeholders,
@@ -49,21 +45,15 @@ from tidaltolabs.agent_protocol.tasks import (
 )
 
 __all__ = [
-    "ALLOWED_TRANSITIONS",
     "CustomArtifactRecord",
     "SnapshotStepRecord",
     "SnapshotStepRetryRecord",
     "SnapshotSubagentStepRecord",
-    "TERMINAL_TURN_PHASES",
-    "TURN_PHASES",
     "TransitionRecord",
     "TurnFrameAccumulator",
     "TurnPhase",
     "TurnSnapshot",
     "TurnSnapshotStatus",
-    "is_allowed_transition",
-    "is_turn_phase",
-    "validate_transition",
 ]
 
 TurnSnapshotStatus = Literal[
@@ -124,6 +114,10 @@ class SnapshotStepRecord(PersistedProtocolModel):
     step_index: int | None = None
     phase: str | None = None
     category: str | None = None
+    tool_call_id: str | None = None
+    parent_step_id: str | None = None
+    subagent_id: str | None = None
+    subagent_title: str | None = None
     status: Literal["running", "ok", "error", "cached", "blocked", "warn"] = "ok"
     latency_ms: int = 0
     ok: bool | None = None
@@ -292,6 +286,10 @@ class TurnFrameAccumulator:
                 step_index=defaults.get("step_index"),
                 phase=defaults.get("phase"),
                 category=defaults.get("category"),
+                tool_call_id=defaults.get("tool_call_id"),
+                parent_step_id=defaults.get("parent_step_id"),
+                subagent_id=defaults.get("subagent_id"),
+                subagent_title=defaults.get("subagent_title"),
                 status=defaults.get("status", "running"),
                 args_summary=defaults.get("args_summary"),
                 hidden=bool(defaults.get("hidden", False)),
@@ -387,6 +385,10 @@ class TurnFrameAccumulator:
                         "step_index": p.step_index,
                         "phase": p.phase,
                         "category": p.category,
+                        "tool_call_id": p.tool_call_id,
+                        "parent_step_id": p.parent_step_id,
+                        "subagent_id": p.subagent_id,
+                        "subagent_title": p.subagent_title,
                         "args_summary": p.args_summary,
                         "hidden": bool(p.hidden),
                         "is_meta": bool(p.is_meta),
@@ -408,6 +410,10 @@ class TurnFrameAccumulator:
                     step_index=p.step_index,
                     phase=p.phase,
                     category=p.category,
+                    tool_call_id=p.tool_call_id,
+                    parent_step_id=p.parent_step_id,
+                    subagent_id=p.subagent_id,
+                    subagent_title=p.subagent_title,
                     status="running",
                     args_summary=p.args_summary,
                     hidden=bool(p.hidden),
@@ -437,6 +443,10 @@ class TurnFrameAccumulator:
                     "masked": p.masked or step.masked,
                     "summary": p.summary if p.summary is not None else step.summary,
                     "error_code": p.error_code,
+                    "tool_call_id": p.tool_call_id if p.tool_call_id is not None else step.tool_call_id,
+                    "parent_step_id": p.parent_step_id if p.parent_step_id is not None else step.parent_step_id,
+                    "subagent_id": p.subagent_id if p.subagent_id is not None else step.subagent_id,
+                    "subagent_title": p.subagent_title if p.subagent_title is not None else step.subagent_title,
                 }
             )
         elif isinstance(p, SubagentStepPayload):

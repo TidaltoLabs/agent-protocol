@@ -14,15 +14,19 @@ from tidaltolabs.agent_protocol import (
 )
 
 
-def test_guard_source_before_validator_normalizes_legacy_aliases() -> None:
-    """历史账本与内置 rule_fast_allow 均应平滑归一至标准 GuardSource 四枚举。"""
-    assert normalize_guard_source("rule_fast_allow") == "rule"
-    assert normalize_guard_source("fast_path") == "rule"
-    assert normalize_guard_source("d3") == "decision_model"
-    assert normalize_guard_source("system1_d3") == "decision_model"
-    assert normalize_guard_source("llm") == "llm_fallback"
-    assert normalize_guard_source("safety_lexical") == "rule"
-    assert normalize_guard_source("safety_semantic") == "llm_fallback"
+def test_guard_source_before_validator_enforces_canonical_enums() -> None:
+    """GuardSource 仅接受标准 4 枚举并做小写/空白归一，全面淘汰 0.x 历史别名。"""
+    import pytest
+    from pydantic import ValidationError
+
+    assert normalize_guard_source(" RULE ") == "rule"
+    assert normalize_guard_source("decision_model") == "decision_model"
+    assert normalize_guard_source("llm_fallback") == "llm_fallback"
+    assert normalize_guard_source("fail_open") == "fail_open"
+    assert normalize_guard_source("rule_fast_allow") is None
+    assert normalize_guard_source("fast_path") is None
+    assert normalize_guard_source("d3") is None
+    assert normalize_guard_source("llm") is None
 
     rec = TurnAuditRecord(
         run_id="run_1",
@@ -30,21 +34,21 @@ def test_guard_source_before_validator_normalizes_legacy_aliases() -> None:
         user_id="u1",
         mode="data",
         status="succeeded",
-        guard_source="rule_fast_allow",  # type: ignore[arg-type]
+        guard_source=" RULE ",  # type: ignore[arg-type]
     )
     assert rec.guard_source == "rule"
 
-    legacy = TurnAuditRecord.model_validate(
-        {
-            "run_id": "run_2",
-            "conversation_uid": "conv_1",
-            "user_id": "u1",
-            "mode": "data",
-            "status": "succeeded",
-            "guard_source": "d3",
-        }
-    )
-    assert legacy.guard_source == "decision_model"
+    with pytest.raises(ValidationError):
+        TurnAuditRecord.model_validate(
+            {
+                "run_id": "run_2",
+                "conversation_uid": "conv_1",
+                "user_id": "u1",
+                "mode": "data",
+                "status": "succeeded",
+                "guard_source": "d3",
+            }
+        )
 
     # 空串/空白进入 Union 校验应归一化为 None 而非抛出 ValidationError；未知值与 TS 对齐返回 None
     empty_rec = TurnAuditRecord(
@@ -57,6 +61,32 @@ def test_guard_source_before_validator_normalizes_legacy_aliases() -> None:
     )
     assert empty_rec.guard_source is None
     assert normalize_guard_source("unknown_src") is None
+
+
+def test_snapshot_step_record_preserves_subagent_and_tool_call_fields() -> None:
+    """SnapshotStepRecord 补齐 tool_call_id/parent_step_id/subagent_id/subagent_title 四字段并透传。"""
+    acc = TurnFrameAccumulator()
+    acc.apply(build_sse_frame(1, "run_started", {"runId": "r_step", "conversationUid": "c_step", "mode": "data"}))
+    acc.apply(
+        build_sse_frame(
+            2,
+            "step_start",
+            {
+                "stepId": "st_1",
+                "toolName": "query",
+                "title": "查询",
+                "toolCallId": "tc_1",
+                "parentStepId": "parent_0",
+                "subagentId": "sub_1",
+                "subagentTitle": "子任务",
+            },
+        )
+    )
+    snap = acc.to_snapshot()
+    assert snap.steps[0].tool_call_id == "tc_1"
+    assert snap.steps[0].parent_step_id == "parent_0"
+    assert snap.steps[0].subagent_id == "sub_1"
+    assert snap.steps[0].subagent_title == "子任务"
 
 
 def test_task_status_expired_and_terminal_monotonic_merge() -> None:

@@ -6,47 +6,49 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, StrictBool, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, StrictBool
 
 from tidaltolabs.agent_protocol.messages import PersistedProtocolModel, ProtocolModel
 
+_VALID_TASK_STATUSES: frozenset[str] = frozenset({
+    "queued",
+    "running",
+    "succeeded",
+    "failed",
+    "cancelled",
+    "interrupted",
+    "expired",
+})
+_VALID_GUARD_SOURCES: frozenset[str] = frozenset({
+    "rule",
+    "decision_model",
+    "llm_fallback",
+    "fail_open",
+})
+
 
 def normalize_task_status(value: Any) -> str:
-    """将历史别名 `pending` 归一化为标准初始状态 `queued`。"""
+    """将 TaskStatus 输入归一化为标准小写枚举，非法值抛出 ValueError（与 TS 端同源）。"""
     raw = str(value).strip().lower()
-    return "queued" if raw == "pending" else raw
-
-
-_GUARD_SOURCE_ALIASES: dict[str, Literal["rule", "decision_model", "llm_fallback", "fail_open"]] = {
-    "rule": "rule",
-    "rule_fast_allow": "rule",
-    "fast_path": "rule",
-    "safety_lexical": "rule",
-    "decision_model": "decision_model",
-    "d3": "decision_model",
-    "system1_d3": "decision_model",
-    "system1": "decision_model",
-    "llm_fallback": "llm_fallback",
-    "llm": "llm_fallback",
-    "safety_semantic": "llm_fallback",
-    "fail_open": "fail_open",
-}
+    if raw not in _VALID_TASK_STATUSES:
+        raise ValueError(f"非法 TaskStatus: {value!r}")
+    return raw
 
 
 def normalize_guard_source(
     value: Any,
 ) -> Literal["rule", "decision_model", "llm_fallback", "fail_open"] | None:
-    """将历史/别名守卫来源归一化为标准 `GuardSource`，空值或未知值返回 None（与 TS 端严格对齐）。"""
+    """校验并归一化标准 `GuardSource`，空值或未知值返回 None（与 TS 端严格对齐）。"""
     if value is None:
         return None
     raw = str(value).strip().lower()
-    if not raw:
+    if not raw or raw not in _VALID_GUARD_SOURCES:
         return None
-    return _GUARD_SOURCE_ALIASES.get(raw)
+    return raw  # type: ignore[return-value]
 
 
 def _validate_guard_source(value: Any) -> Any:
-    """Pydantic 内部前置校验器：命中已知别名时归一化，未知值保留原样交由 Literal 抛出清晰校验错误。"""
+    """Pydantic 内部前置校验器：合法值做去空白/小写归一化，非法值保留原样交由 Literal 报错。"""
     normalized = normalize_guard_source(value)
     return normalized if normalized is not None else value
 
@@ -121,46 +123,12 @@ class HitlFormField(PersistedProtocolModel):
     name: str
     label: str
     field_type: HitlFieldType = "text"
-    required: bool = False
+    required: StrictBool = False
     placeholder: str | None = None
     default_value: Any = None
     options: list[HitlOption] = Field(default_factory=list)
     allow_custom: StrictBool = False
     description: str | None = None
-
-
-def promote_hitl_fields(data: Any) -> Any:
-    """将遗留 `metadata.candidates` 与 `metadata.entityType` 统一升格至扁平顶层字段。"""
-    if not isinstance(data, Mapping):
-        return data
-    out = dict(data)
-    meta = out.get("metadata")
-    if isinstance(meta, Mapping):
-        if not out.get("options") and isinstance(meta.get("candidates"), list):
-            promoted: list[dict[str, Any]] = []
-            for idx, item in enumerate(meta["candidates"]):
-                if not isinstance(item, Mapping):
-                    continue
-                opt_id = str(item.get("id") or item.get("code") or item.get("value") or f"opt_{idx + 1}")
-                opt_label = str(item.get("label") or item.get("name") or item.get("title") or opt_id)
-                entry: dict[str, Any] = {"id": opt_id, "label": opt_label}
-                if item.get("description") is not None:
-                    entry["description"] = str(item["description"])
-                extra = {
-                    str(k): v
-                    for k, v in item.items()
-                    if k not in {"id", "code", "value", "label", "name", "title", "description"}
-                }
-                if extra:
-                    entry["metadata"] = extra
-                promoted.append(entry)
-            if promoted:
-                out["options"] = promoted
-        if not (out.get("entity_type") or out.get("entityType")):
-            meta_et = meta.get("entityType") or meta.get("entity_type")
-            if meta_et is not None:
-                out["entity_type"] = str(meta_et)
-    return out
 
 
 class HitlRequestPayload(PersistedProtocolModel):
@@ -171,19 +139,26 @@ class HitlRequestPayload(PersistedProtocolModel):
     prompt: str
     entity_type: str | None = None
     options: list[HitlOption] = Field(default_factory=list)
-    multi_select: bool = False
+    multi_select: StrictBool = False
     fields: list[HitlFormField] = Field(default_factory=list)
     initial_values: dict[str, Any] = Field(default_factory=dict)
     submit_label: str | None = None
-    allow_custom_input: bool = True
+    allow_custom_input: StrictBool = True
     custom_input_label: str | None = None
     custom_input_placeholder: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _promote_legacy_candidates(cls, value: Any) -> Any:
-        return promote_hitl_fields(value)
+
+class HitlResolution(ProtocolModel):
+    """HITL 交互暂停卡用户回传决议载荷（与 TypeScript 端同源）。"""
+
+    request_id: str
+    selected_option_id: str | None = None
+    selected_option_ids: list[str] = Field(default_factory=list)
+    approved: StrictBool | None = None
+    action: HitlAction | None = None
+    custom_input: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | BaseModel) -> AsyncTaskRecord:

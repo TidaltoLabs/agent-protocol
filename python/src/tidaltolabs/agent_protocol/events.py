@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 from pydantic.alias_generators import to_camel
 
 from tidaltolabs.agent_protocol.errors import ProtocolValidationError
@@ -17,7 +17,6 @@ from tidaltolabs.agent_protocol.tasks import (
     HitlKind,
     HitlOption,
     TaskStatus,
-    promote_hitl_fields,
 )
 
 SseEventType = Literal[
@@ -74,7 +73,7 @@ class _SsePayloadBase(BaseModel):
         extra="allow",
     )
 
-    seq: int = Field(ge=1)
+    seq: StrictInt = Field(ge=1)
 
 
 class RunStartedPayload(_SsePayloadBase):
@@ -83,7 +82,7 @@ class RunStartedPayload(_SsePayloadBase):
     run_id: str
     conversation_uid: str
     mode: str
-    resumed_from_seq: int | None = None
+    resumed_from_seq: StrictInt | None = None
 
 
 class ThinkingDeltaPayload(_SsePayloadBase):
@@ -91,8 +90,8 @@ class ThinkingDeltaPayload(_SsePayloadBase):
 
     delta: str
     step_id: str | None = None
-    elapsed_ms: int | None = None
-    done: bool = False
+    elapsed_ms: StrictInt | None = None
+    done: StrictBool = False
 
 
 class ContentDeltaPayload(_SsePayloadBase):
@@ -122,7 +121,7 @@ class StepStartPayload(_SsePayloadBase):
     tool_name: str
     title: str
     stage: str | None = None
-    step_index: int | None = None
+    step_index: StrictInt | None = None
     phase: str | None = None
     category: str | None = None
     tool_call_id: str | None = None
@@ -202,7 +201,7 @@ class CustomArtifactPayload(_SsePayloadBase):
 
 
 class EvidenceTablePayload(_SsePayloadBase):
-    """结构化明细表格证据负载（单帧单表，支持 scopeCode/scopeName 通用域标识与旧别名兼容）。"""
+    """结构化明细表格证据负载（单帧单表，统一使用 scopeCode/scopeName 通用域标识）。"""
 
     table_id: str
     title: str
@@ -214,38 +213,6 @@ class EvidenceTablePayload(_SsePayloadBase):
     scope_code: str | None = None
     scope_name: str | None = None
     masked_columns: list[str] = Field(default_factory=list)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _normalize_scope_aliases(cls, value: Any) -> Any:
-        if not isinstance(value, Mapping):
-            return value
-        out = dict(value)
-        if not (out.get("scope_code") or out.get("scopeCode")):
-            alias_code = out.pop("spaceCode", None) or out.pop("space_code", None)
-            if alias_code is not None:
-                out["scope_code"] = alias_code
-        else:
-            out.pop("spaceCode", None)
-            out.pop("space_code", None)
-        if not (out.get("scope_name") or out.get("scopeName")):
-            alias_name = out.pop("spaceName", None) or out.pop("space_name", None)
-            if alias_name is not None:
-                out["scope_name"] = alias_name
-        else:
-            out.pop("spaceName", None)
-            out.pop("space_name", None)
-        return out
-
-    @property
-    def space_code(self) -> str | None:
-        """向后兼容只读属性，等价于 scope_code。"""
-        return self.scope_code
-
-    @property
-    def space_name(self) -> str | None:
-        """向后兼容只读属性，等价于 scope_name。"""
-        return self.scope_name
 
 
 class EvidenceMetaPayload(_SsePayloadBase):
@@ -264,7 +231,7 @@ class HitlRequestEventPayload(_SsePayloadBase):
     prompt: str
     entity_type: str | None = None
     options: list[HitlOption] = Field(default_factory=list)
-    multi_select: bool = False
+    multi_select: StrictBool = False
     fields: list[HitlFormField] = Field(default_factory=list)
     initial_values: dict[str, Any] = Field(default_factory=dict)
     submit_label: str | None = None
@@ -272,11 +239,6 @@ class HitlRequestEventPayload(_SsePayloadBase):
     custom_input_label: str | None = None
     custom_input_placeholder: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _promote_legacy_candidates(cls, value: Any) -> Any:
-        return promote_hitl_fields(value)
 
 
 class AsyncTaskCreatedPayload(_SsePayloadBase):
@@ -328,9 +290,9 @@ class DonePayload(_SsePayloadBase):
     reason_detail: str | None = None
     usage: dict[str, Any] = Field(default_factory=dict)
     telemetry: dict[str, Any] | None = None
-    total_ms: int | None = None
-    total_steps: int | None = None
-    audit_id: int | None = None
+    total_ms: StrictInt | None = None
+    total_steps: StrictInt | None = None
+    audit_id: StrictInt | None = None
 
 
 class ErrorPayload(_SsePayloadBase):
@@ -474,17 +436,17 @@ def parse_sse_frame(raw: str) -> SseEventFrame:
     )
 
 
-def format_sse_frame(event_name: str, payload: dict[str, Any] | BaseModel) -> str:
+def format_sse_frame(event_name: str, payload: Mapping[str, Any] | BaseModel) -> str:
     """将事件名与载荷序列化为标准 SSE v1 文本帧（自动附带 id: <seq>）。"""
     if event_name not in ALLOWED_EVENTS:
         raise ProtocolValidationError("UNKNOWN_EVENT_TYPE", f"未登记的 SSE 事件类型: {event_name!r}")
 
     if isinstance(payload, BaseModel):
         raw_dict = payload.model_dump(by_alias=True, exclude_none=True)
-    elif isinstance(payload, dict):
+    elif isinstance(payload, Mapping):
         raw_dict = dict(payload)
     else:
-        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "payload 必须为 dict 或 BaseModel")
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "payload 必须为 Mapping 或 BaseModel")
 
     seq_val = raw_dict.get("seq")
     if isinstance(seq_val, bool) or not isinstance(seq_val, int) or seq_val < 1:

@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## [1.0.0-beta.6] - Unreleased
+
+### 架构清扫与破坏性变更（RC 预冻结）
+- **删除 0.x 历史兼容与双轨垫片**：
+  - `EvidenceTablePayload` 删除旧域别名 `spaceCode` / `spaceName` / `tables` 及 Python 只读兼容属性；
+  - 删除 `promote_hitl_fields()` 及双端 `metadata.candidates` / `metadata.entityType` 自动升格逻辑；
+  - `GuardSource` 移除 8 个 0.x 别名，仅接受标准 4 枚举（`rule` / `decision_model` / `llm_fallback` / `fail_open`）；`TaskStatus` 移除 `"pending"` 别名并统一双端非法值抛错语义；
+  - TS 解析器移除 `is_meta` / `tool_name` / `field_type` / `allow_custom_input` 等零散 `snake_case` 线缆补丁，确立 SSE v1 线缆严格 `camelCase`；
+- **契约补齐与双端对称**：
+  - `SnapshotStepRecord`（Py + TS）补齐 `toolCallId`、`parentStepId`、`subagentId`、`subagentTitle` 并打通 `TurnFrameAccumulator`；
+  - 新增并统一导出双端 `HitlResolution` 模型与 Python `ProtocolErrorCode`；补齐 `StrictInt` / `StrictBool` 严格校验及 `format_sse_frame` `Mapping` 入参。
+
 ## [1.0.0-beta.4] - 2026-12-13
 
 ### 新增与加固
