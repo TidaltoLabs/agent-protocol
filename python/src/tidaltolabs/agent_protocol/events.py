@@ -210,7 +210,7 @@ class StepEndPayload(SsePayloadBase):
 
 
 class SubagentStepPayload(SsePayloadBase):
-    """深度=1 子代理嵌套步骤透传负载。"""
+    """深度=1 子代理嵌套步骤透传负载（与主循环步骤同构支持 stepIndex/phase/category/resultSummary）。"""
 
     parent_step_id: str = Field(min_length=1)
     subagent_id: str = Field(min_length=1)
@@ -218,12 +218,16 @@ class SubagentStepPayload(SsePayloadBase):
     step_id: str = Field(min_length=1)
     status: Literal["running", "ok", "error", "cached", "blocked", "warn"]
     title: str = Field(min_length=1)
+    step_index: StrictInt | None = Field(default=None, ge=0)
+    phase: str | None = None
+    category: str | None = None
     summary: str | None = None
     tool_name: str | None = Field(default=None, min_length=1)
     latency_ms: StrictInt | None = Field(default=None, ge=0)
     ok: StrictBool | None = None
     error_code: str | None = None
     args_summary: dict[str, Any] | None = None
+    result_summary: dict[str, Any] | None = None
 
 
 class ChartArtifactPayload(SsePayloadBase):

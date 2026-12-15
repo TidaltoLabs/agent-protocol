@@ -27,12 +27,16 @@ export interface SnapshotSubagentStepRecord {
   subagentTitle: string;
   title: string;
   status: "running" | "ok" | "error" | "cached" | "blocked" | "warn";
+  stepIndex?: number | null;
+  phase?: string | null;
+  category?: string | null;
   summary?: string | null;
   toolName?: string | null;
   latencyMs?: number | null;
   ok?: boolean | null;
   errorCode?: string | null;
   argsSummary?: Record<string, unknown> | null;
+  resultSummary?: Record<string, unknown> | null;
 }
 
 export interface SnapshotStepRetryRecord {

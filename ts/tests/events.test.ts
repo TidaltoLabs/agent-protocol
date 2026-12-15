@@ -35,7 +35,7 @@ describe("SSE v1 帧解析与序列化", () => {
       ["content_delta", { seq: 3, delta: "正文" }],
       ["content_reset", { seq: 4, reason: "exit_gate_rewrite" }],
       ["context_compacted", { seq: 5, beforeTokens: 9000, afterTokens: 3200, keptMessages: 8 }],
-      ["step_start", { seq: 6, stepId: "s1", toolName: "search", title: "检索", stepIndex: 1, phase: "discover" }],
+      ["step_start", { seq: 6, stepId: "s1", toolName: "search", title: "检索", stepIndex: 1, phase: "discover", category: "meta" }],
       [
         "step_retry",
         {
@@ -48,8 +48,23 @@ describe("SSE v1 帧解析与序列化", () => {
           fixHint: "LIMIT"
         }
       ],
-      ["step_end", { seq: 8, stepId: "s1", status: "ok", latencyMs: 12, ok: true, masked: false }],
-      ["subagent_step", { seq: 9, parentStepId: "s2", subagentId: "sub1", subagentTitle: "子任务", stepId: "ss1", status: "ok", title: "步骤" }],
+      ["step_end", { seq: 8, stepId: "s1", status: "ok", latencyMs: 12, ok: true, masked: false, resultSummary: { count: 2 } }],
+      [
+        "subagent_step",
+        {
+          seq: 9,
+          parentStepId: "s2",
+          subagentId: "sub1",
+          subagentTitle: "子任务",
+          stepId: "ss1",
+          status: "ok",
+          title: "步骤",
+          stepIndex: 1,
+          phase: "execute_query",
+          category: "data_query",
+          resultSummary: { rows: 5 }
+        }
+      ],
       ["chart", { seq: 10, chartId: "ch_1", chartType: "bar", title: "柱图", option: {} }],
       [
         "custom_artifact",
@@ -138,6 +153,27 @@ describe("SSE v1 帧解析与序列化", () => {
         }
       }
     }
+  });
+
+  it("subagent_step 应拒收布尔 stepIndex、负数 stepIndex 与非对象 resultSummary", () => {
+    const base = {
+      seq: 10,
+      parentStepId: "s1",
+      subagentId: "sub1",
+      subagentTitle: "子调研",
+      stepId: "ss1",
+      status: "ok",
+      title: "完成"
+    };
+    expect(() =>
+      parseSseFrame(formatSseFrame("subagent_step", { ...base, stepIndex: true } as unknown as { seq: number }))
+    ).toThrow(ProtocolValidationError);
+    expect(() =>
+      parseSseFrame(formatSseFrame("subagent_step", { ...base, stepIndex: -1 } as unknown as { seq: number }))
+    ).toThrow(ProtocolValidationError);
+    expect(() =>
+      parseSseFrame(formatSseFrame("subagent_step", { ...base, resultSummary: [] } as unknown as { seq: number }))
+    ).toThrow(ProtocolValidationError);
   });
 
   it("1.0 扁平化与 17 类事件对称强校验应生效（严格 camelCase，不兼容 spaceCode/candidates/pending）", () => {

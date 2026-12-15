@@ -83,6 +83,9 @@ def test_turn_frame_accumulator_and_audit_records() -> None:
                 "stepId": "ss_1",
                 "status": "running",
                 "title": "子查询",
+                "stepIndex": 1,
+                "phase": "execute_query",
+                "category": "data_query",
                 "toolName": "ws_run_sql",
                 "argsSummary": {"limit": 10},
             },
@@ -100,6 +103,7 @@ def test_turn_frame_accumulator_and_audit_records() -> None:
                 "latencyMs": 28,
                 "ok": True,
                 "summary": "命中 3 行",
+                "resultSummary": {"rowCount": 3},
             },
         ),
         build_sse_frame(7, "step_retry", {"stepId": "s1", "attempt": 1, "maxAttempts": 2, "reasonCode": "SQL_LIMIT"}),
@@ -156,6 +160,10 @@ def test_turn_frame_accumulator_and_audit_records() -> None:
     assert snap.steps[0].subagent_steps[0].latency_ms == 28
     assert snap.steps[0].subagent_steps[0].ok is True
     assert snap.steps[0].subagent_steps[0].args_summary == {"limit": 10}
+    assert snap.steps[0].subagent_steps[0].step_index == 1
+    assert snap.steps[0].subagent_steps[0].phase == "execute_query"
+    assert snap.steps[0].subagent_steps[0].category == "data_query"
+    assert snap.steps[0].subagent_steps[0].result_summary == {"rowCount": 3}
     assert snap.steps[1].hidden is True
     assert snap.steps[1].is_meta is True
     assert snap.custom_artifacts[0].data["items"] == ["A", "B"]

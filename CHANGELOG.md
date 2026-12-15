@@ -1,6 +1,12 @@
 # CHANGELOG
 
-## [1.0.0-beta.6] - Unreleased
+## [1.0.0-beta.8] - 2026-12-15
+
+### 新增与对齐
+- **Depth=0/1 步骤主从同构扩展**：Python 与 TypeScript 双端 `SubagentStepPayload` 及 `SnapshotSubagentStepRecord` 同步增补可选字段 `stepIndex`、`phase`、`category`、`resultSummary`；
+- **`TurnFrameAccumulator` 增量保留**：归约同一 `stepId` 的多帧 `subagent_step` 时，对 `stepIndex` / `phase` / `category` / `resultSummary` 执行非空增量合并不互覆；TS 端同步严禁 `step_index` / `result_summary` 等 `snake_case` wire 键并补充黄金契约测试。
+
+## [1.0.0-beta.6] - 2026-12-14
 
 ### 架构清扫与破坏性变更（RC 预冻结）
 - **删除 0.x 历史兼容与双轨垫片**：

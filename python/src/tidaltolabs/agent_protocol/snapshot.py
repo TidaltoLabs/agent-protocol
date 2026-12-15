@@ -79,19 +79,23 @@ class TransitionRecord(PersistedProtocolModel):
 
 
 class SnapshotSubagentStepRecord(PersistedProtocolModel):
-    """快照内嵌的子代理执行步骤记录。"""
+    """快照内嵌的子代理执行步骤记录（支持 Depth=0/1 同构展示字段）。"""
 
     step_id: str
     subagent_id: str
     subagent_title: str
     title: str
     status: Literal["running", "ok", "error", "cached", "blocked", "warn"]
+    step_index: int | None = Field(default=None, ge=0)
+    phase: str | None = None
+    category: str | None = None
     summary: str | None = None
     tool_name: str | None = None
     latency_ms: int | None = Field(default=None, ge=0)
     ok: bool | None = None
     error_code: str | None = None
     args_summary: dict[str, Any] | None = None
+    result_summary: dict[str, Any] | None = None
 
 
 class SnapshotStepRetryRecord(PersistedProtocolModel):
@@ -474,6 +478,9 @@ class TurnFrameAccumulator:
                 subagent_title=p.subagent_title,
                 title=p.title,
                 status=p.status,
+                step_index=p.step_index if p.step_index is not None else (prev_sub.step_index if prev_sub else None),
+                phase=p.phase if p.phase is not None else (prev_sub.phase if prev_sub else None),
+                category=p.category if p.category is not None else (prev_sub.category if prev_sub else None),
                 summary=p.summary if p.summary is not None else (prev_sub.summary if prev_sub else None),
                 tool_name=p.tool_name if p.tool_name is not None else (prev_sub.tool_name if prev_sub else None),
                 latency_ms=p.latency_ms if p.latency_ms is not None else (prev_sub.latency_ms if prev_sub else None),
@@ -481,6 +488,11 @@ class TurnFrameAccumulator:
                 error_code=p.error_code if p.error_code is not None else (prev_sub.error_code if prev_sub else None),
                 args_summary=(
                     p.args_summary if p.args_summary is not None else (prev_sub.args_summary if prev_sub else None)
+                ),
+                result_summary=(
+                    p.result_summary
+                    if p.result_summary is not None
+                    else (prev_sub.result_summary if prev_sub else None)
                 ),
             )
             if existing_idx is not None:

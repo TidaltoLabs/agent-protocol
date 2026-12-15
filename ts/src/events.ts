@@ -118,12 +118,16 @@ export interface SubagentStepPayload extends SsePayloadBase {
   stepId: string;
   status: "running" | "ok" | "error" | "cached" | "blocked" | "warn";
   title: string;
+  stepIndex?: number | null;
+  phase?: string | null;
+  category?: string | null;
   summary?: string | null;
   toolName?: string | null;
   latencyMs?: number | null;
   ok?: boolean | null;
   errorCode?: string | null;
   argsSummary?: Record<string, unknown> | null;
+  resultSummary?: Record<string, unknown> | null;
 }
 
 export interface ChartArtifactPayload extends SsePayloadBase {
@@ -384,10 +388,12 @@ const WIRE_FORBIDDEN_SNAKE_KEYS: Record<SseEventType, readonly string[]> = {
     "subagent_id",
     "subagent_title",
     "step_id",
+    "step_index",
     "tool_name",
     "latency_ms",
     "error_code",
-    "args_summary"
+    "args_summary",
+    "result_summary"
   ],
   chart: ["chart_id", "chart_type", "diagram_code"],
   custom_artifact: ["artifact_id", "artifact_type", "schema_version"],
@@ -544,12 +550,16 @@ function normalizeAndValidateEventRecord(eventName: SseEventType, raw: Record<st
           `非法 subagent_step.status: ${String(rec.status)}`
         );
       }
+      assertOptionalNonNegInteger(rec, "stepIndex", "subagent_step");
+      assertOptionalString(rec, "phase", "subagent_step", true);
+      assertOptionalString(rec, "category", "subagent_step", true);
       assertOptionalString(rec, "summary", "subagent_step", true);
       assertOptionalString(rec, "toolName", "subagent_step", false);
       assertOptionalNonNegInteger(rec, "latencyMs", "subagent_step");
       assertOptionalBoolean(rec, "ok", "subagent_step", true);
       assertOptionalString(rec, "errorCode", "subagent_step", true);
       assertOptionalPlainObject(rec, "argsSummary", "subagent_step");
+      assertOptionalPlainObject(rec, "resultSummary", "subagent_step");
       break;
     case "chart":
       assertString(rec, "chartId", false);
