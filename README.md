@@ -1,78 +1,118 @@
-# TidaltoLabs Agent Protocol (`agent-protocol`)
+# agent-protocol
 
-跨语言同源的 Agent 通信与运行时数据契约仓库，同时维护 Python（`tidaltolabs-agent-protocol`）与 TypeScript（`@tidaltolabs/agent-protocol`）双端强类型模型及跨语言黄金夹具，是 `TidaltoLabs/agent-kit` 生态的 L0 协议基座。
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-## 双包清单与版本频道
+`TidaltoLabs/agent-kit` 的 **L0 同源通信契约仓**，同时维护 Python（`tidaltolabs-agent-protocol==1.0.0b8`）与 TypeScript（`@tidaltolabs/agent-protocol@1.0.0-beta.8`）双端实现，通过黄金夹具锁死线缆格式与类型语义，作为服务端内核、运行时、插件体系与前端无头 SDK 之间的**唯一协议真相源**。
 
-| 包名 | 运行时 | 当前预发布版 | 稳定频道 (`latest`) | 目录 | 用途 |
-| --- | --- | --- | --- | --- | --- |
-| `tidaltolabs-agent-protocol` | Python `>=3.10` (Pydantic v2) | `1.0.0b6`（PEP 440） | `0.5.1` | `python/` | 后端 SSE v1 帧构建/校验、Canonical 消息、状态机快照、双审计与任务模型 |
-| `@tidaltolabs/agent-protocol` | TypeScript / Node `>=22` | `1.0.0-beta.6`（`beta` tag） | `0.5.1` | `ts/` | 前端零依赖 SSE v1 帧解析/序列化、占位符工具与同源类型声明 |
+## 核心职责
 
-> 安装 `v1.0.0-beta.6` 预发布版本时，Python 端需使用 `--pre` 或显式 `==1.0.0b6` / `>=1.0.0b6`，Node 端需显式指定 `@beta` 或 `@1.0.0-beta.6`。
+- **SSE v1 强类型流式协议（19 类事件）**：定义 `run_started` 至 `done`/`error` 及第 19 类水平触发阶段事件 `phase_changed` 的双端同构帧格式（`id: <seq>\nevent: <type>\ndata: <camelCase JSON>\n\n`），严格校验 `seq >= 1` 单调性及线缆 `camelCase` 字段约定。
+- **12 态强约束回合状态机**：通过 `TURN_PHASES` 与 `ALLOWED_TRANSITIONS` 定义从 `ingress` 到 4 个终态（`done` / `parked_hitl` / `cancelled` / `failed`）的合法转移邻接表；禁止跳过阶段与终态逆转。
+- **同构回合归约器与快照**：Python 端 `TurnFrameAccumulator`（`apply` -> `to_snapshot`）与 TypeScript 端（配合 `@tidaltolabs/agent-state` 的 `reduceTurnFrame`）消费同一套 `SseEventFrame` 流，产出完全对齐的 `TurnSnapshot`。
+- **Canonical 多模态消息模型**：统一 `system` / `user` / `assistant` / `tool` 角色及 6 类 `ContentBlock`（`text`、`thinking`、`tool_call`、`tool_result`、`image`、`artifact_ref`）。
+- **人机协同（HITL）、异步任务与双审计契约**：统一 `HitlRequestPayload` / `HitlResolution`（4 种形态、动态表单与 `confirm`/`revise`/`cancel` 动作）、`AsyncTaskRecord` 状态归并及 `TurnAuditRecord` / `ToolAuditRecord` 审计落库结构。
+- **内联占位符解析与悬空清理**：处理正文内的 `[[chart:<id>]]` 与 `[[artifact:<type>:<id>]]` 锚点，清理缺失对应载荷事件的悬空占位符。
 
-## 协议核心规范
+## 12 态回合状态机总览
 
-### 1. SSE v1 19 类流式事件帧（全部强制携带正整数 `seq`）
+```mermaid
+stateDiagram-v2
+    [*] --> ingress: "进入回合"
+    ingress --> route: "进入意图与模式路由"
+    ingress --> finalize: "前置拦截/快速终结"
+    ingress --> failed
+    ingress --> cancelled
 
-| 事件名 | 关键负载字段 | 触发时机与语义 |
-| --- | --- | --- |
-| `run_started` | `runId`, `conversationUid`, `mode`, `resumedFromSeq?` | 回合启动与断线重连首帧 |
-| `thinking_delta` | `delta`, `stepId?`, `elapsedMs?`, `done?` | 模型深度思考过程增量流 |
-| `content_delta` | `delta` | 最终面向用户的 Markdown 正文增量 |
-| `content_reset` | `reason?` | 独白回滚或出口改写时重置流式正文缓冲 |
-| `context_compacted` | `beforeTokens`, `afterTokens`, `keptMessages?` | 长对话上下文微压缩结果通知 |
-| `step_start` | `stepId`, `toolName`, `title`, `stage?`, `stepIndex?`, `phase?`, `category?`, `toolCallId?`, `argsSummary?`, `parentStepId?`, `subagentId?`, `subagentTitle?`, `hidden?`, `isMeta?` | 工具调用或前置阶段开始（`hidden`/`isMeta` 供 UI 折叠内部探测步） |
-| `step_retry` | `stepId`, `attempt`, `maxAttempts`, `reasonCode`, `reasonText?`, `fixHint?` | 工具/SQL 护栏自愈重试通知 |
-| `step_end` | `stepId`, `status` (`ok`/`error`/`cached`/`blocked`/`warn`), `latencyMs`, `summary?`, `errorCode?`, `ok?`, `toolCallId?`, `resultSummary?`, `masked?`, `parentStepId?`, `subagentId?`, `subagentTitle?` | 工具执行结束或缓存短路/策略拦截收口 |
-| `subagent_step` | `parentStepId`, `subagentId`, `subagentTitle`, `stepId`, `status`, `title`, `summary?`, `toolName?`, `latencyMs?`, `ok?`, `errorCode?`, `argsSummary?` | 同构子代理嵌套步骤实时投影 |
-| `chart` | `chartId`, `chartType`, `title`, `option`, `diagramCode?` | 内联 ECharts/结构图证据产物 |
-| `custom_artifact` | `artifactId`, `artifactType`, `title`, `mode` (`replace`/`merge`/`append`), `data`, `schemaVersion?`, `metadata?` | 开放自定义交付物事件 |
-| `evidence_table` | `tableId`, `title`, `columns`, `rows`, `totalRows`, `scopeCode?`, `scopeName?`, `truncated?`, `exportTicket?`, `maskedColumns?` | 结构化明细表格证据（统一标准 `scopeCode`/`scopeName`） |
-| `evidence_meta` | `citations`, `sqlTrace?`, `metadata?` | 引用来源与 SQL 溯源元数据 |
-| `hitl_request` | `requestId`, `kind` (`clarification`/`disambiguation`/`approval`/`form`), `prompt`, `entityType?`, `options`, `fields?`, `initialValues?`, `submitLabel?`, `multiSelect?`, `allowCustomInput?` | 人工澄清、实体消歧、高风险审批、多选或结构化动态表单暂停卡 |
-| `async_task_created` | `taskUid`, `taskType`, `title`, `status`, `summaryPayload?` | 异步后台长任务创建事件 |
-| `async_task_updated` | `taskUid`, `status`, `stage?`, `progressPct?`, `artifact?`, `errorMessage?` | 异步任务阶段推进及产物交付终态 |
-| `phase_changed` | `fromPhase`, `toPhase`, `step?`, `reason?`, `isSubagent?`, `subagentId?`, `timestampMs?`, `metadata?` | 第 19 类事件：12 态水平触发状态机实时阶段跃迁事件 |
-| `done` | `finishReason` (`stop`/`max_steps`/`cancelled`/`hitl_paused`/`refused`/`disambiguation_required`/`circuit_breaker`), `reasonDetail?`, `usage`, `telemetry?`, `totalMs?`, `totalSteps?`, `auditId?` | 回合正常/暂停/熔断/中止终态帧 |
-| `error` | `errorCode`, `message`, `retryable` | 回合异常终态帧 |
+    route --> reconcile: "进入状态调谐闭环"
+    route --> parked_hitl: "前置人机协同挂起"
+    route --> finalize: "快速拒答/直出"
+    route --> failed
+    route --> cancelled
 
-### 2. 水平触发状态机契约（`TurnPhase` / `TransitionRecord` / `TurnSnapshot`）
-- **`TurnPhase`（12 态）**：`"ingress"` | `"route"` | `"reconcile"` | `"call_llm"` | `"act_tools"` | `"exit_gate"` | `"synthesis"` | `"parked_hitl"` | `"finalize"` | `"done"` | `"failed"` | `"cancelled"`。
-- **`TransitionRecord`**：记录状态跃迁轨迹（`fromPhase`, `toPhase`, `step`, `reason`, `timestampMs?`, `metadata`）。
-- **`TurnSnapshot` & `TurnFrameAccumulator`**：Python 端可通过 `TurnFrameAccumulator` 将单轮 SSE 流式事件无损聚合为与历史持久化同构的 `TurnSnapshot`（包含 `phase`、`transitions`、`steps`、`charts`、`evidenceTables`、`customArtifacts` 等），前端 `@tidaltolabs/agent-state` 可对流式帧与落库快照执行同构归约与水合。
+    reconcile --> call_llm: "调谐完成，调用模型"
+    reconcile --> synthesis: "跳过工具直达综合收尾"
+    reconcile --> finalize: "预算或策略直接收口"
+    reconcile --> failed
+    reconcile --> cancelled
 
-### 3. Canonical 6 类消息块、双审计与任务归一化
-- **`CanonicalMessage`**：统一承载 `text`、`thinking`、`tool_call`、`tool_result`、`image`、`artifact_ref`。
-- **双审计契约**：`TurnAuditRecord`（回合级耗时、Token、状态 `TurnAuditStatus`）与 `ToolAuditRecord`（工具级入参/输出脱敏摘要与 `ToolAuditStatus`）。
-- **任务原语**：`normalize_task_status` / `normalizeTaskStatus`（严格校验 7 类标准 `TaskStatus`）与 `merge_task_record` / `mergeTaskRecord`（保证终态防回退与有序字段覆盖）。
+    call_llm --> act_tools: "模型输出工具调用"
+    call_llm --> exit_gate: "无工具调用，进入退出门禁"
+    call_llm --> finalize
+    call_llm --> failed
+    call_llm --> cancelled
 
-### 4. 内联占位符契约
-- 图表占位符：`[[chart:<chartId>]]`（`extract_chart_placeholders` / `strip_dangling_chart_placeholders`）。
-- 通用交付物占位符：`[[artifact:<type>:<id>]]`（`ArtifactPlaceholder`、`extract_artifact_placeholders` / `strip_dangling_artifact_placeholders`）。
+    act_tools --> reconcile: "工具执行完毕，继续下一轮调谐"
+    act_tools --> parked_hitl: "工具触发 HITL 暂停"
+    act_tools --> synthesis: "触发综合收尾"
+    act_tools --> finalize
+    act_tools --> failed
+    act_tools --> cancelled
 
-## 与上下游包的接缝契约
+    exit_gate --> reconcile: "门禁判定需补充调谐"
+    exit_gate --> synthesis: "通过门禁，进入综合收尾"
+    exit_gate --> finalize
+    exit_gate --> failed
+    exit_gate --> cancelled
 
-| 对接包 | 接缝边界与不变量 |
-| --- | --- |
-| `agent-llm` | `agent-llm` **不依赖** `agent-protocol`，仅通过 `coerce_llm_message` 鸭子类型兼容 `CanonicalMessage` 字典/实例 |
-| `agent-core` | `ReconcileLoopKernel` 使用 `build_sse_frame` 生成强类型帧；由 `ToolSpec.is_hidden_in_ui` 填入 `StepStartPayload.hidden`；`done.telemetry` 输出 `phase` 与 `transitions` |
-| `agent-runtime` | `AgentSessionService` 通过 `TurnFrameAccumulator` 聚合帧，提取 `done.telemetry.phase`/`transitions` 落盘为 `TurnSnapshot`，并依据 `TurnAuditRecord`/`ToolAuditRecord` 落库审计 |
-| `agent-web-core` | `@tidaltolabs/agent-client` 解析 SSE v1 帧；`@tidaltolabs/agent-state` 在 `TurnViewState` 中归约并水合 `phase` / `transitions` 与 `hidden` / `isMeta` |
+    synthesis --> finalize: "收尾内容完成"
+    synthesis --> failed
+    synthesis --> cancelled
 
-## 本地验证
+    finalize --> done: "正常结束"
+    finalize --> parked_hitl: "等待人工恢复"
+    finalize --> failed
+    finalize --> cancelled
+
+    done --> [*]
+    parked_hitl --> [*]
+    failed --> [*]
+    cancelled --> [*]
+```
+
+## 双端包信息与安装
+
+| 生态 | 包名 | 当前版本 | 包路径 | 安装方式 |
+|---|---|---|---|---|
+| **Python** | `tidaltolabs-agent-protocol` | `1.0.0b8` | [python/](python/README.md) | `uv add --prerelease=allow "tidaltolabs-agent-protocol==1.0.0b8"` 或 `pip install --pre "tidaltolabs-agent-protocol==1.0.0b8"` |
+| **TypeScript / JS** | `@tidaltolabs/agent-protocol` | `1.0.0-beta.8` | [ts/](ts/README.md) | `pnpm add @tidaltolabs/agent-protocol@1.0.0-beta.8` |
+
+## 仓库目录结构
+
+```text
+agent-protocol/
+├── python/                     # Python 契约包（PEP 420: tidaltolabs.agent_protocol）
+│   ├── README.md               # Python 包使用说明与快速上手
+│   ├── src/tidaltolabs/agent_protocol/
+│   └── tests/
+├── ts/                         # TypeScript 契约包（@tidaltolabs/agent-protocol，零运行时依赖）
+│   ├── README.md               # TypeScript 包使用说明与快速上手
+│   ├── src/
+│   └── tests/
+├── fixtures/                   # Py/TS 双端共测黄金契约夹具（SSE 帧、状态跃迁、快照等价性）
+└── docs/                       # 详尽参考文档
+    ├── guide.md                # 核心概念、线缆格式、HITL 与占位符使用指南
+    ├── api-reference.md        # 19 类事件负载、状态机、消息与审计全量 API 字段手册
+    └── integration.md          # 与 agent-core / agent-runtime / agent-web-core / agent-plugins 对接契约
+```
+
+## 文档导航
+
+| 文档 | 内容摘要 | 适用读者 |
+|---|---|---|
+| [Python 子包说明](python/README.md) | PyPI 安装、Pydantic v2 用法、`TurnFrameAccumulator` 示例与本地测试 | Python 服务端 / 内核 / 插件开发者 |
+| [TypeScript 子包说明](ts/README.md) | npm 安装、`parseSseFrame`/`formatSseFrame` 与类型收窄示例 | 前端与 Node 网关开发者 |
+| [使用指南](docs/guide.md) | 12 态跃迁守则、SSE 线缆格式、HITL 交互与 `[[chart:]]`/`[[artifact:]]` 清理 | 所有消费本契约的开发者 |
+| [完整 API 与字段参考](docs/api-reference.md) | 全部 82 个 Python 导出符号与 TS 对应接口的参数、类型、约束与默认值 | 需要精确字段契约的研发 |
+| [跨仓对接契约](docs/integration.md) | 在 `agent-core`/`agent-runtime`/`agent-web-core`/`agent-plugins` 中的协同链路与破坏性变更迁移说明 | 全栈接入与架构维护者 |
+
+## 本地双端校验
 
 ```bash
-# Python 端
-cd python
-uv run --extra dev ruff check .
-uv run --extra dev mypy src tests
-uv run --extra dev pytest --cov=tidaltolabs.agent_protocol --cov-fail-under=85 -q
+# Python 端静态检查与单测
+cd python && uv run --extra dev ruff check . && uv run --extra dev mypy src tests && uv run --extra dev pytest --cov=tidaltolabs.agent_protocol --cov-fail-under=85 -q
 
-# TypeScript 端
-cd ../ts
-pnpm install --frozen-lockfile
-pnpm run verify
+# TypeScript 端类型检查、构建与测试
+cd ts && pnpm install --frozen-lockfile && pnpm run verify
 ```
 
 ## 开源协议
