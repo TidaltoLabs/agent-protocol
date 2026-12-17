@@ -94,7 +94,7 @@ from tidaltolabs.agent_protocol.tasks import (
     normalize_task_status,
 )
 
-__version__ = "1.0.0b11"
+__version__ = "1.0.0b12"
 
 __all__ = [
     "__version__",
