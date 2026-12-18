@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## [1.0.0-rc.1] - 2026-12-18
+
+- 为 `@tidaltolabs/agent-protocol` 补齐 `"sideEffects": false` 声明，优化打包器 Tree-shaking 体积；
+- 全仓进入 `v1.0.0-rc.1` 公开 API 冻结期（PyPI `1.0.0rc1` / npm `1.0.0-rc.1` 写入 `rc` dist-tag）。
+
 ## [1.0.0-beta.12] - 2026-12-18
 
 ### 版本同步
