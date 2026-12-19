@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PROTOCOL_SCHEMA } from "../src/_schema.generated.js";
 import {
@@ -15,14 +16,16 @@ import {
 
 describe("单一事实源 Schema 同步与包约束校验", () => {
   it("PROTOCOL_SCHEMA 必须与 schema/protocol-v1.schema.json 严格一致且不含 node:* 依赖", () => {
-    const schemaPath = path.resolve(process.cwd(), "../schema/protocol-v1.schema.json");
+    const testDir = path.dirname(fileURLToPath(import.meta.url));
+    const tsDir = path.resolve(testDir, "..");
+    const schemaPath = path.resolve(tsDir, "../schema/protocol-v1.schema.json");
     const rawSource = JSON.parse(readFileSync(schemaPath, "utf8")) as Record<string, unknown>;
     expect(PROTOCOL_SCHEMA).toEqual(rawSource);
 
-    const generatedSrc = readFileSync(path.resolve(process.cwd(), "src/_schema.generated.ts"), "utf8");
+    const generatedSrc = readFileSync(path.resolve(tsDir, "src/_schema.generated.ts"), "utf8");
     expect(generatedSrc).not.toContain("node:");
 
-    const pkg = JSON.parse(readFileSync(path.resolve(process.cwd(), "package.json"), "utf8")) as {
+    const pkg = JSON.parse(readFileSync(path.resolve(tsDir, "package.json"), "utf8")) as {
       sideEffects?: boolean;
       dependencies?: Record<string, string>;
     };
