@@ -1,6 +1,6 @@
 # agent-protocol 完整 API 与参数参考
 
-本文档列出 `tidaltolabs-agent-protocol==1.0.0b8` 与 `@tidaltolabs/agent-protocol@1.0.0-beta.8` 的全量导出符号、字段定义、类型约束、默认值与校验异常。
+本文档列出 `tidaltolabs-agent-protocol==1.0.0` 与 `@tidaltolabs/agent-protocol@1.0.0` 的全量导出符号、字段定义、类型约束、默认值与校验异常。
 
 > **命名提示**：Python 字段名使用 `snake_case`；序列化至 SSE / TypeScript 线缆自动映射为对应 `camelCase`（例如 `conversation_uid` <-> `conversationUid`）。
 

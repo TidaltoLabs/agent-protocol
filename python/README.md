@@ -6,14 +6,14 @@
 
 ## 安装
 
-当前总仓统一预发布基准为 **`1.0.0b8`**（对应总仓 tag `v1.0.0-beta.8`）：
+当前总仓统一预发布基准为 **`1.0.0`**（对应总仓 tag `v1.0.0`）：
 
 ```bash
 # uv（推荐）
-uv add --prerelease=allow "tidaltolabs-agent-protocol==1.0.0b8"
+uv add "tidaltolabs-agent-protocol>=1.0.0,<2.0"
 
 # pip
-pip install "tidaltolabs-agent-protocol==1.0.0b8"
+pip install "tidaltolabs-agent-protocol>=1.0.0,<2.0"
 ```
 
 运行时依赖：`pydantic>=2.7`。要求 Python `>=3.11`。

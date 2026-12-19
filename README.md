@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-`TidaltoLabs/agent-kit` 的 **L0 同源通信契约仓**，同时维护 Python（`tidaltolabs-agent-protocol==1.0.0b8`）与 TypeScript（`@tidaltolabs/agent-protocol@1.0.0-beta.8`）双端实现，通过黄金夹具锁死线缆格式与类型语义，作为服务端内核、运行时、插件体系与前端无头 SDK 之间的**唯一协议真相源**。
+`TidaltoLabs/agent-kit` 的 **L0 同源通信契约仓**，同时维护 Python（`tidaltolabs-agent-protocol==1.0.0`）与 TypeScript（`@tidaltolabs/agent-protocol@^1.0.0`）双端实现，通过黄金夹具锁死线缆格式与类型语义，作为服务端内核、运行时、插件体系与前端无头 SDK 之间的**唯一协议真相源**。
 
 ## 核心职责
 
@@ -73,8 +73,8 @@ stateDiagram-v2
 
 | 生态 | 包名 | 当前版本 | 包路径 | 安装方式 |
 |---|---|---|---|---|
-| **Python** | `tidaltolabs-agent-protocol` | `1.0.0b8` | [python/](python/README.md) | `uv add --prerelease=allow "tidaltolabs-agent-protocol==1.0.0b8"` 或 `pip install --pre "tidaltolabs-agent-protocol==1.0.0b8"` |
-| **TypeScript / JS** | `@tidaltolabs/agent-protocol` | `1.0.0-beta.8` | [ts/](ts/README.md) | `pnpm add @tidaltolabs/agent-protocol@1.0.0-beta.8` |
+| **Python** | `tidaltolabs-agent-protocol` | `1.0.0` | [python/](python/README.md) | `uv add "tidaltolabs-agent-protocol>=1.0.0,<2.0"` 或 `pip install "tidaltolabs-agent-protocol==1.0.0"` |
+| **TypeScript / JS** | `@tidaltolabs/agent-protocol` | `1.0.0` | [ts/](ts/README.md) | `pnpm add @tidaltolabs/agent-protocol@^1.0.0` |
 
 ## 仓库目录结构
 

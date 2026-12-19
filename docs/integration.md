@@ -1,6 +1,6 @@
 # agent-protocol 跨仓对接与集成契约
 
-`agent-protocol` 作为 L0 同源协议层，连接了 `agent-kit` 内部所有上下游子仓与业务宿主应用。本文档梳理各仓如何消费本包，以及 `1.0.0b8` / `1.0.0-beta.8` 中的破坏性边界对齐说明。
+`agent-protocol` 作为 L0 同源协议层，连接了 `agent-kit` 内部所有上下游子仓与业务宿主应用。本文档梳理各仓如何消费本包，以及 `1.0.0` / `1.0.0` 中的破坏性边界对齐说明。
 
 ---
 
@@ -53,9 +53,9 @@ flowchart LR
 
 ---
 
-## 3. 自 1.0.0-beta.6 / 1.0.0b8 起的硬性协议边界
+## 3. 自 1.0.0-beta.6 / 1.0.0 起的硬性协议边界
 
-接入方从早先 Beta 版本升级至 `1.0.0b8` / `1.0.0-beta.8` 时，需确保下列已清理的旧协议字段不再出现在线上线缆中：
+接入方从早先 Beta 版本升级至 `1.0.0` / `1.0.0` 时，需确保下列已清理的旧协议字段不再出现在线上线缆中：
 
 1. **`EvidenceTablePayload` 不再嵌套 `tables` 列表**：每次必须单表发射单帧 `evidence_table`（按 `tableId` 区分）。
 2. **`HitlRequestEventPayload` 移除 `metadata.candidates`**：选项统一置于顶层 `options: HitlOption[]`。
