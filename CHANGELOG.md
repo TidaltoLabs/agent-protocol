@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## [1.0.0-rc.2] - 2026-12-19
+
+- 锁步升版至 `1.0.0-rc.2`（PyPI `1.0.0rc2` / npm `1.0.0-rc.2`），对齐全 8 仓 RC2 基线。
+
 ## [1.0.0-rc.1] - 2026-12-18
 
 - 为 `@tidaltolabs/agent-protocol` 补齐 `"sideEffects": false` 声明，优化打包器 Tree-shaking 体积；
