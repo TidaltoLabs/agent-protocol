@@ -6,13 +6,13 @@
 
 ## 安装
 
-当前总仓统一预发布基准为 **`1.0.0`**（发布于 npm `beta` dist-tag）：
+当前总仓正式版基准为 **`1.0.0`**（发布于 npm `latest` dist-tag）：
 
 ```bash
-# 推荐精确锁定对应批次预发布版本
+# 推荐锁定 1.0.0 正式版
 pnpm add @tidaltolabs/agent-protocol@1.0.0
 
-# 或通过 npm beta 标签安装（推荐配合 @tidaltolabs/agent-client 与 @tidaltolabs/agent-state 使用）
+# 或通过 npm latest 标签安装（推荐配合 @tidaltolabs/agent-client 与 @tidaltolabs/agent-state 使用）
 pnpm add @tidaltolabs/agent-protocol@latest
 ```
 
