@@ -195,13 +195,10 @@ function isNullableSchema(schema: JsonSchemaNode, seenRefs: Set<string> = new Se
     return false;
   }
   if (
-    schema.type === undefined &&
-    !schema.$ref &&
-    !Array.isArray(schema.enum) &&
-    !Array.isArray(schema.anyOf) &&
-    !Array.isArray(schema.oneOf) &&
-    !Array.isArray(schema.allOf) &&
-    (schema.properties || schema.additionalProperties !== undefined || schema.items)
+    schema.properties ||
+    schema.additionalProperties !== undefined ||
+    schema.items ||
+    (Array.isArray(schema.required) && schema.required.length > 0)
   ) {
     return false;
   }
@@ -560,9 +557,47 @@ export function validateObjectBySchema(
   schema: JsonSchemaNode,
   raw: Readonly<Record<string, unknown>>,
   forbiddenSnakeKeys: readonly string[],
-  context: string
+  context: string,
+  checkComposites = true
 ): Record<string, unknown> {
   rejectWireSnakeKeys(raw, forbiddenSnakeKeys, context);
+
+  if (checkComposites) {
+    if (Array.isArray(schema.allOf)) {
+      for (const branch of schema.allOf) {
+        validateValueBySchema(branch, raw, context);
+      }
+    }
+    if (Array.isArray(schema.oneOf)) {
+      let matchedCount = 0;
+      for (const branch of schema.oneOf) {
+        try {
+          validateValueBySchema(branch, raw, context);
+          matchedCount += 1;
+        } catch {
+          // 仅计数不匹配分支
+        }
+      }
+      if (matchedCount !== 1) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须恰好匹配 oneOf 中的一个分支`);
+      }
+    }
+    if (Array.isArray(schema.anyOf)) {
+      let matched = false;
+      for (const branch of schema.anyOf) {
+        try {
+          validateValueBySchema(branch, raw, context);
+          matched = true;
+          break;
+        } catch {
+          // 继续尝试下一个分支
+        }
+      }
+      if (!matched) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 不满足 anyOf 中的任一分支`);
+      }
+    }
+  }
 
   const props = schema.properties ?? {};
   const requiredKeys = schema.required ?? [];
