@@ -148,12 +148,16 @@ class SseEventFrame(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _dispatch_payload_by_event(cls, data: Any) -> Any:
-        """反序列化字典输入时按 `event` 精准派发 `_PAYLOAD_MODELS[event]`，避免 Union 误匹配。"""
+        """反序列化字典输入时按 `event` 精准派发 `_PAYLOAD_MODELS[event]`，并同步执行线缆级校验。"""
         if isinstance(data, Mapping):
             event_name = data.get("event")
             payload = data.get("payload")
             if isinstance(event_name, str) and event_name in _PAYLOAD_MODELS and isinstance(payload, Mapping):
-                parsed_payload = _PAYLOAD_MODELS[event_name].model_validate(payload)
+                model_cls = _PAYLOAD_MODELS[event_name]
+                _assert_json_finite(payload)
+                _reject_wire_snake_case(payload, model_cls, event_name)
+                _validate_wire_nested_camel(event_name, payload)
+                parsed_payload = model_cls.model_validate(payload)
                 next_data = dict(data)
                 next_data["payload"] = parsed_payload
                 return next_data

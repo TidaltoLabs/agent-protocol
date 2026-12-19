@@ -162,18 +162,50 @@ function getRefName(ref: string): string {
   return ref.slice("#/$defs/".length);
 }
 
-function isNullableSchema(schema: JsonSchemaNode): boolean {
-  if (Array.isArray(schema.type)) {
-    return schema.type.includes("null");
+function isNullableSchema(schema: JsonSchemaNode, seenRefs: Set<string> = new Set()): boolean {
+  if (schema.$ref) {
+    const refName = getRefName(schema.$ref);
+    if (seenRefs.has(refName)) return false;
+    const target = SCHEMA_DEFS[refName];
+    if (!target) return false;
+    const nextSeen = new Set(seenRefs);
+    nextSeen.add(refName);
+    if (!isNullableSchema(target, nextSeen)) return false;
   }
-  if (schema.type === "null") {
-    return true;
+  if (schema.type !== undefined) {
+    if (Array.isArray(schema.type)) {
+      if (!schema.type.includes("null")) return false;
+    } else if (schema.type !== "null") {
+      return false;
+    }
   }
-  if (Array.isArray(schema.anyOf)) {
-    return schema.anyOf.some((branch) => branch.type === "null");
+  if (Array.isArray(schema.enum) && !(schema.enum as readonly unknown[]).includes(null)) {
+    return false;
   }
-  // 无 type / $ref / enum / anyOf 的节点表示任意 JSON 值（如 HitlFormField.defaultValue: Any = None）
-  return !schema.type && !schema.$ref && !schema.enum && !schema.anyOf;
+  if (Array.isArray(schema.anyOf) && !schema.anyOf.some((branch) => isNullableSchema(branch, seenRefs))) {
+    return false;
+  }
+  if (
+    Array.isArray(schema.oneOf) &&
+    schema.oneOf.filter((branch) => isNullableSchema(branch, seenRefs)).length !== 1
+  ) {
+    return false;
+  }
+  if (Array.isArray(schema.allOf) && !schema.allOf.every((branch) => isNullableSchema(branch, seenRefs))) {
+    return false;
+  }
+  if (
+    schema.type === undefined &&
+    !schema.$ref &&
+    !Array.isArray(schema.enum) &&
+    !Array.isArray(schema.anyOf) &&
+    !Array.isArray(schema.oneOf) &&
+    !Array.isArray(schema.allOf) &&
+    (schema.properties || schema.additionalProperties !== undefined || schema.items)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function rejectWireSnakeKeys(
@@ -188,69 +220,103 @@ function rejectWireSnakeKeys(
   }
 }
 
+function mergeSafeProps(
+  target: Record<string, unknown>,
+  source: Readonly<Record<string, unknown>>,
+  onlyMissing = false
+): Record<string, unknown> {
+  for (const key of Object.keys(source)) {
+    if (onlyMissing && Object.hasOwn(target, key)) continue;
+    defineSafeProperty(target, key, source[key]);
+  }
+  return target;
+}
+
 function validateValueBySchema(schema: JsonSchemaNode, value: unknown, context: string): unknown {
+  const rawInput = value;
+  const hasSiblingConstraints =
+    Boolean(schema.properties) ||
+    schema.additionalProperties !== undefined ||
+    Array.isArray(schema.required) ||
+    schema.type !== undefined ||
+    Array.isArray(schema.enum);
+  let normalizedObj: Record<string, unknown> | null = null;
+  let hasCompositeResult = false;
+  let currentValue: unknown = rawInput;
+
   if (schema.$ref) {
     const refName = getRefName(schema.$ref);
     const target = SCHEMA_DEFS[refName];
     if (!target) {
       throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 引用了未定义的 Schema: ${schema.$ref}`);
     }
+    let refResult: unknown;
     if (target["x-calendarDateTime"]) {
-      return normalizeIsoDateTime(value, context);
-    }
-    if (target.type === "object" && (target.properties || target.additionalProperties !== undefined)) {
-      if (!isPlainObject(value)) {
+      refResult = normalizeIsoDateTime(rawInput, context);
+    } else if (target.type === "object" && (target.properties || target.additionalProperties !== undefined)) {
+      if (!isPlainObject(rawInput)) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为 JSON 对象`);
       }
-      return validateObjectBySchema(target, value, DEF_FORBIDDEN_SNAKE[refName] ?? [], context);
-    }
-    if (Array.isArray(target.enum)) {
-      if (typeof value !== "string") {
+      refResult = validateObjectBySchema(target, rawInput, DEF_FORBIDDEN_SNAKE[refName] ?? [], context);
+    } else if (Array.isArray(target.enum)) {
+      if (typeof rawInput !== "string") {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为字符串枚举`);
       }
-      const normalized = target["x-caseInsensitive"] ? value.trim().toLowerCase() : value;
+      const normalized = target["x-caseInsensitive"] ? rawInput.trim().toLowerCase() : rawInput;
       const validSet = ENUM_SETS[refName];
       if (!validSet || !validSet.has(normalized)) {
-        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 ${context}: ${String(value)}`);
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 ${context}: ${String(rawInput)}`);
       }
-      return normalized;
+      refResult = normalized;
+    } else {
+      refResult = validateValueBySchema(target, rawInput, context);
     }
-    return validateValueBySchema(target, value, context);
+    if (
+      !hasSiblingConstraints &&
+      !Array.isArray(schema.allOf) &&
+      !Array.isArray(schema.oneOf) &&
+      !Array.isArray(schema.anyOf)
+    ) {
+      return refResult;
+    }
+    hasCompositeResult = true;
+    currentValue = refResult;
+    if (isPlainObject(refResult)) {
+      normalizedObj = cloneOwnProps(refResult);
+    }
   }
 
   if (Array.isArray(schema.allOf)) {
-    const rawValue = value;
-    let mergedObj: Record<string, unknown> | null = isPlainObject(rawValue) ? {} : null;
-    let lastResult: unknown = rawValue;
+    let mergedObj: Record<string, unknown> | null = isPlainObject(rawInput) ? (normalizedObj ?? {}) : null;
+    let lastResult: unknown = currentValue;
     for (const branch of schema.allOf) {
-      const branchRes = validateValueBySchema(branch, rawValue, context);
+      const branchRes = validateValueBySchema(branch, rawInput, context);
       lastResult = branchRes;
       if (mergedObj !== null && isPlainObject(branchRes)) {
-        for (const [k, v] of Object.entries(branchRes)) {
-          defineSafeProperty(mergedObj, k, v);
-        }
+        mergeSafeProps(mergedObj, branchRes);
       } else {
         mergedObj = null;
       }
     }
-    const combined = mergedObj ?? lastResult;
-    if (!schema.properties && schema.additionalProperties === undefined && schema.type === undefined && !schema.oneOf && !schema.anyOf && !schema.enum) {
-      return combined;
+    hasCompositeResult = true;
+    currentValue = mergedObj ?? lastResult;
+    normalizedObj = mergedObj;
+    if (!hasSiblingConstraints && !Array.isArray(schema.oneOf) && !Array.isArray(schema.anyOf)) {
+      return currentValue;
     }
-    value = combined;
   }
 
   if (Array.isArray(schema.oneOf)) {
     let matchedCount = 0;
-    let matchedResult: unknown = value;
+    let matchedResult: unknown = currentValue;
     for (const branch of schema.oneOf) {
-      if (branch.type === "null" && value === null) {
+      if (branch.type === "null" && rawInput === null) {
         matchedCount += 1;
         matchedResult = null;
         continue;
       }
       try {
-        matchedResult = validateValueBySchema(branch, value, context);
+        matchedResult = validateValueBySchema(branch, rawInput, context);
         matchedCount += 1;
       } catch {
         // 仅记录不匹配分支
@@ -259,24 +325,93 @@ function validateValueBySchema(schema: JsonSchemaNode, value: unknown, context: 
     if (matchedCount !== 1) {
       throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须恰好匹配 oneOf 中的一个分支`);
     }
-    if (!schema.properties && schema.additionalProperties === undefined && schema.type === undefined && !schema.anyOf && !schema.enum) {
-      return matchedResult;
+    hasCompositeResult = true;
+    currentValue = matchedResult;
+    if (isPlainObject(matchedResult)) {
+      normalizedObj = normalizedObj
+        ? mergeSafeProps(cloneOwnProps(normalizedObj), matchedResult)
+        : cloneOwnProps(matchedResult);
     }
-    value = matchedResult;
+    if (!hasSiblingConstraints && !Array.isArray(schema.anyOf)) {
+      return currentValue;
+    }
   }
 
   if (Array.isArray(schema.anyOf)) {
-    const nonNullBranch = schema.anyOf.find((branch) => branch.type !== "null");
-    if (nonNullBranch) {
-      return validateValueBySchema(nonNullBranch, value, context);
+    let matched = false;
+    let matchedResult: unknown = currentValue;
+    let lastError: unknown = null;
+    for (const branch of schema.anyOf) {
+      if (branch.type === "null" && rawInput === null) {
+        matched = true;
+        matchedResult = null;
+        break;
+      }
+      try {
+        matchedResult = validateValueBySchema(branch, rawInput, context);
+        matched = true;
+        break;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    if (!matched) {
+      if (
+        lastError instanceof ProtocolValidationError &&
+        schema.anyOf.filter((branch) => branch.type !== "null").length === 1
+      ) {
+        throw lastError;
+      }
+      throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 未匹配 anyOf 中的任何分支`);
+    }
+    hasCompositeResult = true;
+    currentValue = matchedResult;
+    if (isPlainObject(matchedResult)) {
+      normalizedObj = normalizedObj
+        ? mergeSafeProps(cloneOwnProps(normalizedObj), matchedResult)
+        : cloneOwnProps(matchedResult);
+    }
+    if (!hasSiblingConstraints) {
+      return currentValue;
     }
   }
 
   if (Array.isArray(schema.enum)) {
-    if (typeof value !== "string" || !schema.enum.includes(value)) {
-      throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 ${context}: ${String(value)}`);
+    if (rawInput === null) {
+      if (!(schema.enum as readonly unknown[]).includes(null)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 ${context}: null`);
+      }
+    } else if (typeof rawInput !== "string" || !schema.enum.includes(rawInput)) {
+      throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 ${context}: ${String(rawInput)}`);
     }
-    return value;
+    if (
+      schema.type === undefined &&
+      !schema.properties &&
+      schema.additionalProperties === undefined &&
+      !Array.isArray(schema.required)
+    ) {
+      return rawInput;
+    }
+    currentValue = rawInput;
+  }
+
+  const mergeCompositeObject = (objRes: Record<string, unknown>): Record<string, unknown> => {
+    if (!hasCompositeResult || !normalizedObj) return objRes;
+    const allowedProps = schema.properties ?? {};
+    for (const key of Object.keys(normalizedObj)) {
+      if (Object.hasOwn(objRes, key)) continue;
+      if (schema.additionalProperties === false && !Object.hasOwn(allowedProps, key)) continue;
+      defineSafeProperty(objRes, key, normalizedObj[key]);
+    }
+    return objRes;
+  };
+
+  if (schema.type !== undefined && rawInput === null) {
+    const allowsNull = Array.isArray(schema.type) ? schema.type.includes("null") : schema.type === "null";
+    if (!allowsNull) {
+      throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 不允许为 null`);
+    }
+    return null;
   }
 
   const allowedTypes = schema.type === undefined
@@ -286,60 +421,65 @@ function validateValueBySchema(schema: JsonSchemaNode, value: unknown, context: 
       : [schema.type];
 
   if (!allowedTypes) {
-    if (schema.properties || schema.additionalProperties !== undefined) {
-      if (!isPlainObject(value)) {
+    if (schema.properties || schema.additionalProperties !== undefined || Array.isArray(schema.required)) {
+      if (isPlainObject(rawInput)) {
+        // 使用原始对象校验以防组合分支提前裁剪未知键，漏拦 additionalProperties: false
+        const objRes = validateObjectBySchema(schema, rawInput, buildForbiddenSnakeKeys(schema), context);
+        return mergeCompositeObject(objRes);
+      }
+      if (schema.properties || schema.additionalProperties !== undefined) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为 JSON 对象`);
       }
-      return validateObjectBySchema(schema, value, buildForbiddenSnakeKeys(schema), context);
     }
-    assertFiniteJsonNumbers(value, context);
-    return value;
+    assertFiniteJsonNumbers(currentValue, context);
+    return currentValue;
   }
 
   if (allowedTypes.length > 1) {
     // 完善多类型联合处理（覆盖 object / array / string / integer / number / boolean）
     for (const candidate of allowedTypes) {
-      if (candidate === "object" && isPlainObject(value)) {
-        if (schema.properties || schema.additionalProperties !== undefined) {
-          return validateObjectBySchema(schema, value, buildForbiddenSnakeKeys(schema), context);
+      if (candidate === "object" && isPlainObject(rawInput)) {
+        if (schema.properties || schema.additionalProperties !== undefined || Array.isArray(schema.required)) {
+          const objRes = validateObjectBySchema(schema, rawInput, buildForbiddenSnakeKeys(schema), context);
+          return mergeCompositeObject(objRes);
         }
-        assertFiniteJsonNumbers(value, context);
-        return value;
+        assertFiniteJsonNumbers(currentValue, context);
+        return currentValue;
       }
-      if (candidate === "array" && Array.isArray(value)) {
+      if (candidate === "array" && Array.isArray(currentValue)) {
         if (!schema.items) {
-          assertFiniteJsonNumbers(value, context);
-          return value;
+          assertFiniteJsonNumbers(currentValue, context);
+          return currentValue;
         }
         const itemSchema = schema.items;
-        return value.map((item, idx) => validateValueBySchema(itemSchema, item, `${context}[${idx}]`));
+        return currentValue.map((item, idx) => validateValueBySchema(itemSchema, item, `${context}[${idx}]`));
       }
-      if (candidate === "string" && typeof value === "string") {
-        if (schema.minLength !== undefined && value.length < schema.minLength) {
+      if (candidate === "string" && typeof currentValue === "string") {
+        if (schema.minLength !== undefined && currentValue.length < schema.minLength) {
           continue;
         }
-        return value;
+        return currentValue;
       }
-      if (candidate === "integer" && typeof value === "number" && Number.isInteger(value)) {
+      if (candidate === "integer" && typeof currentValue === "number" && Number.isInteger(currentValue)) {
         if (
-          (schema.minimum !== undefined && value < schema.minimum) ||
-          (schema.maximum !== undefined && value > schema.maximum)
+          (schema.minimum !== undefined && currentValue < schema.minimum) ||
+          (schema.maximum !== undefined && currentValue > schema.maximum)
         ) {
           continue;
         }
-        return value;
+        return currentValue;
       }
-      if (candidate === "number" && typeof value === "number" && Number.isFinite(value)) {
+      if (candidate === "number" && typeof currentValue === "number" && Number.isFinite(currentValue)) {
         if (
-          (schema.minimum !== undefined && value < schema.minimum) ||
-          (schema.maximum !== undefined && value > schema.maximum)
+          (schema.minimum !== undefined && currentValue < schema.minimum) ||
+          (schema.maximum !== undefined && currentValue > schema.maximum)
         ) {
           continue;
         }
-        return value;
+        return currentValue;
       }
-      if (candidate === "boolean" && typeof value === "boolean") {
-        return value;
+      if (candidate === "boolean" && typeof currentValue === "boolean") {
+        return currentValue;
       }
     }
     throw new ProtocolValidationError(
@@ -350,61 +490,67 @@ function validateValueBySchema(schema: JsonSchemaNode, value: unknown, context: 
 
   const expectedType = allowedTypes[0];
   switch (expectedType) {
+    case "null":
+      if (rawInput !== null) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为 null`);
+      }
+      return null;
     case "string":
-      if (typeof value !== "string") {
+      if (typeof currentValue !== "string") {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为字符串`);
       }
-      if (schema.minLength !== undefined && value.length < schema.minLength) {
+      if (schema.minLength !== undefined && currentValue.length < schema.minLength) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为非空字符串`);
       }
-      return value;
+      return currentValue;
     case "integer":
       // 语言差异说明：JavaScript JSON.parse 后无法区分 1 与 1.0（Number.isInteger(1.0) === true）
-      if (typeof value !== "number" || !Number.isInteger(value)) {
+      if (typeof currentValue !== "number" || !Number.isInteger(currentValue)) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为整数`);
       }
-      if (schema.minimum !== undefined && value < schema.minimum) {
+      if (schema.minimum !== undefined && currentValue < schema.minimum) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须 >= ${schema.minimum}`);
       }
-      if (schema.maximum !== undefined && value > schema.maximum) {
+      if (schema.maximum !== undefined && currentValue > schema.maximum) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须 <= ${schema.maximum}`);
       }
-      return value;
+      return currentValue;
     case "number":
-      if (typeof value !== "number" || !Number.isFinite(value)) {
+      if (typeof currentValue !== "number" || !Number.isFinite(currentValue)) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为有限数值`);
       }
-      if (schema.minimum !== undefined && value < schema.minimum) {
+      if (schema.minimum !== undefined && currentValue < schema.minimum) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须 >= ${schema.minimum}`);
       }
-      if (schema.maximum !== undefined && value > schema.maximum) {
+      if (schema.maximum !== undefined && currentValue > schema.maximum) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须 <= ${schema.maximum}`);
       }
-      return value;
+      return currentValue;
     case "boolean":
-      if (typeof value !== "boolean") {
+      if (typeof currentValue !== "boolean") {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为布尔值`);
       }
-      return value;
+      return currentValue;
     case "object":
-      if (!isPlainObject(value)) {
+      if (!isPlainObject(rawInput)) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为 JSON 对象`);
       }
-      if (schema.properties || schema.additionalProperties !== undefined) {
-        return validateObjectBySchema(schema, value, buildForbiddenSnakeKeys(schema), context);
+      if (schema.properties || schema.additionalProperties !== undefined || Array.isArray(schema.required)) {
+        const objRes = validateObjectBySchema(schema, rawInput, buildForbiddenSnakeKeys(schema), context);
+        return mergeCompositeObject(objRes);
       }
-      assertFiniteJsonNumbers(value, context);
-      return value;
+      assertFiniteJsonNumbers(currentValue, context);
+      return currentValue;
     case "array":
-      if (!Array.isArray(value)) {
+      if (!Array.isArray(currentValue)) {
         throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 必须为数组`);
       }
       const itemSchema = schema.items;
       if (!itemSchema) {
-        assertFiniteJsonNumbers(value, context);
-        return value;
+        assertFiniteJsonNumbers(currentValue, context);
+        return currentValue;
       }
-      return value.map((item, idx) => validateValueBySchema(itemSchema, item, `${context}[${idx}]`));
+      return currentValue.map((item, idx) => validateValueBySchema(itemSchema, item, `${context}[${idx}]`));
     default:
       throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 不支持的 Schema 类型: ${String(expectedType)}`);
   }
@@ -439,8 +585,13 @@ export function validateObjectBySchema(
     }
     const rawVal = raw[propKey];
     if (rawVal === null) {
-      if (isNullableSchema(propSchema) && !requiredSet.has(propKey)) {
-        // 顶层及协议子模型的可空字段值为 null 时省略键，与 Python exclude_none=True 对齐
+      if (isNullableSchema(propSchema)) {
+        if (requiredSet.has(propKey)) {
+          // 必填但可空字段保留 null 值，避免省略后破坏必填契约
+          defineSafeProperty(out, propKey, null);
+          continue;
+        }
+        // 可选可空字段值为 null 时省略键，与 Python exclude_none=True 对齐
         continue;
       }
       throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context}.${propKey} 不允许为 null`);
@@ -449,7 +600,14 @@ export function validateObjectBySchema(
     defineSafeProperty(out, propKey, validatedVal);
   }
 
-  if (schema["x-extraPolicy"] === "allow") {
+  // 显式 additionalProperties: false 严格优先于 x-extraPolicy: "allow"
+  if (schema.additionalProperties === false) {
+    for (const key of Object.keys(raw)) {
+      if (!Object.hasOwn(props, key)) {
+        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 包含未允许的额外字段: ${key}`);
+      }
+    }
+  } else if (schema["x-extraPolicy"] === "allow") {
     for (const key of Object.keys(raw)) {
       if (Object.hasOwn(props, key)) continue;
       const extraVal = raw[key];
@@ -457,12 +615,6 @@ export function validateObjectBySchema(
       if (extraVal === undefined || extraVal === null) continue;
       assertFiniteJsonNumbers(extraVal, `${context}.${key}`);
       defineSafeProperty(out, key, extraVal);
-    }
-  } else if (schema.additionalProperties === false) {
-    for (const key of Object.keys(raw)) {
-      if (!Object.hasOwn(props, key)) {
-        throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `${context} 包含未允许的额外字段: ${key}`);
-      }
     }
   } else if (isPlainObject(schema.additionalProperties)) {
     for (const key of Object.keys(raw)) {

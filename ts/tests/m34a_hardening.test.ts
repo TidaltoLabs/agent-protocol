@@ -247,4 +247,92 @@ describe("M34a TypeScript 判别联合、新增字段与引用去重", () => {
     const empty = {};
     expect(citationSignature(withProto)).not.toBe(citationSignature(empty));
   });
+
+  it("validateObjectBySchema 组合 Schema 语义：anyOf 多分支与 null、oneOf/allOf 可空、required 可空、allOf+additionalProperties:false 与优先级", () => {
+    // 1. anyOf 真正的 some 分支尝试（含数组中 null 与多非 null 分支）
+    const anyOfSchema = {
+      type: "object",
+      properties: {
+        mixed: {
+          type: "array",
+          items: { anyOf: [{ type: "string" }, { type: "integer" }, { type: "null" }] }
+        }
+      }
+    };
+    expect(validateObjectBySchema(anyOfSchema, { mixed: ["a", 1, null] }, [], "anyOf")).toEqual({
+      mixed: ["a", 1, null]
+    });
+    expect(() => validateObjectBySchema(anyOfSchema, { mixed: [true] }, [], "anyOf")).toThrow(ProtocolValidationError);
+
+    // 2. isNullableSchema 覆盖 oneOf / allOf 且 required + nullable 值为 null 时放行并保留 null
+    const nullableSchema = {
+      type: "object",
+      required: ["oneOfNull", "allOfNull"],
+      properties: {
+        oneOfNull: { oneOf: [{ type: "string" }, { type: "null" }] },
+        oneOfDupNull: { oneOf: [{ type: "null" }, { type: "null" }] },
+        allOfNull: { allOf: [{ type: ["string", "null"] }, { type: ["integer", "null"] }] },
+        allOfNonNull: { allOf: [{ type: ["string", "null"] }, { type: "string" }] }
+      }
+    };
+    expect(
+      validateObjectBySchema(nullableSchema, { oneOfNull: null, allOfNull: null }, [], "nullable")
+    ).toEqual({ oneOfNull: null, allOfNull: null });
+    expect(() =>
+      validateObjectBySchema(nullableSchema, { oneOfNull: null, allOfNull: null, oneOfDupNull: null }, [], "nullable")
+    ).toThrow(ProtocolValidationError);
+    expect(() =>
+      validateObjectBySchema(nullableSchema, { oneOfNull: null, allOfNull: null, allOfNonNull: null }, [], "nullable")
+    ).toThrow(ProtocolValidationError);
+
+    // 3. allOf 结合 additionalProperties: false 严格拦截未知键（不被子分支提前裁剪）
+    const allOfStrictSchema = {
+      type: "object",
+      properties: {
+        combo: {
+          allOf: [
+            { type: "object", properties: { x: { type: "string" } }, required: ["x"] },
+            { type: "object", properties: { y: { type: "integer" } }, required: ["y"] }
+          ],
+          properties: { x: { type: "string" }, y: { type: "integer" } },
+          additionalProperties: false
+        }
+      }
+    };
+    expect(validateObjectBySchema(allOfStrictSchema, { combo: { x: "ok", y: 2 } }, [], "allOfStrict")).toEqual({
+      combo: { x: "ok", y: 2 }
+    });
+    expect(() =>
+      validateObjectBySchema(allOfStrictSchema, { combo: { x: "ok", y: 2, extra: 9 } }, [], "allOfStrict")
+    ).toThrow(ProtocolValidationError);
+
+    // 4. 显式 additionalProperties: false 严格优先于 x-extraPolicy: "allow"
+    const prioritySchema = {
+      type: "object",
+      properties: { name: { type: "string" } },
+      additionalProperties: false,
+      "x-extraPolicy": "allow" as const
+    };
+    expect(validateObjectBySchema(prioritySchema, { name: "ok" }, [], "prio")).toEqual({ name: "ok" });
+    expect(() => validateObjectBySchema(prioritySchema, { name: "ok", extra: 1 }, [], "prio")).toThrow(
+      ProtocolValidationError
+    );
+
+    // 5. anyOf + 同级 required 不跳过同级约束
+    const siblingAnyOfSchema = {
+      type: "object",
+      properties: {
+        obj: {
+          anyOf: [{ type: "object", properties: { a: { type: "string" } } }, { type: "null" }],
+          required: ["a"]
+        }
+      }
+    };
+    expect(validateObjectBySchema(siblingAnyOfSchema, { obj: { a: "ok" } }, [], "sibAnyOf")).toEqual({
+      obj: { a: "ok" }
+    });
+    expect(() => validateObjectBySchema(siblingAnyOfSchema, { obj: {} }, [], "sibAnyOf")).toThrow(
+      ProtocolValidationError
+    );
+  });
 });

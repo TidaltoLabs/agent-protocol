@@ -244,6 +244,128 @@ def test_sse_event_frame_model_validate_dispatches_by_event() -> None:
     with pytest.raises(ValidationError):
         SseEventFrame.model_validate({"event": "content_delta", "seq": 4, "payload": {"seq": 4}})
 
+    # 线缆级校验：严禁 snake_case 字段绕过 model_validate（含顶层与嵌套）
+    with pytest.raises(ValidationError, match="snake_case"):
+        SseEventFrame.model_validate({"event": "done", "seq": 5, "payload": {"seq": 5, "finish_reason": "stop"}})
+
+    with pytest.raises(ValidationError, match="snake_case"):
+        SseEventFrame.model_validate(
+            {
+                "event": "done",
+                "seq": 6,
+                "payload": {"seq": 6, "finishReason": "stop", "usage": {"prompt_tokens": 1}},
+            }
+        )
+
+    # 线缆级校验：严禁 NaN/Infinity 绕过 model_validate
+    with pytest.raises(ValidationError, match="非有限浮点数"):
+        SseEventFrame.model_validate(
+            {
+                "event": "evidence_meta",
+                "seq": 7,
+                "payload": {"seq": 7, "citations": [{"score": float("nan")}]},
+            }
+        )
+
+
+def test_terminal_done_does_not_overwrite_existing_metadata() -> None:
+    """进入终态后收到迟到 done 帧时，仅补空缺字段，绝不覆写既有 finish_reason/usage/telemetry 等元信息。"""
+    acc = TurnFrameAccumulator()
+    acc.apply(build_sse_frame(1, "run_started", {"runId": "r_term", "conversationUid": "c_term", "mode": "default"}))
+    acc.apply(
+        build_sse_frame(
+            2,
+            "done",
+            {
+                "finishReason": "stop",
+                "reasonDetail": "正常完成",
+                "usage": {"promptTokens": 12, "completionTokens": 8},
+                "telemetry": {"model": "m1"},
+                "totalMs": 321,
+                "totalSteps": 2,
+            },
+        )
+    )
+    # 通过公开入口 apply 重放迟到 done 帧
+    acc.apply(
+        build_sse_frame(
+            3,
+            "done",
+            {
+                "finishReason": "circuit_breaker",
+                "reasonDetail": "不应覆写",
+                "usage": {"promptTokens": 999},
+                "telemetry": {"model": "m2"},
+                "totalMs": 9999,
+                "totalSteps": 99,
+            },
+        )
+    )
+    snap = acc.to_snapshot()
+    assert snap.phase == "done"
+    assert snap.status == "completed"
+    assert snap.finish_reason == "stop"
+    assert snap.reason_detail == "正常完成"
+    assert snap.usage == {"promptTokens": 12, "completionTokens": 8}
+    assert snap.telemetry == {"model": "m1"}
+    assert snap.total_ms == 321
+    assert snap.total_steps == 2
+
+    # 即使直接触发 _apply_done（模拟终态 phase 已置位且已有元信息），同样不得覆写既有元信息
+    late_done = build_sse_frame(
+        4,
+        "done",
+        {
+            "finishReason": "circuit_breaker",
+            "reasonDetail": "迟到覆写",
+            "usage": {"promptTokens": 999},
+            "telemetry": {"model": "m3"},
+            "totalMs": 8888,
+            "totalSteps": 88,
+        },
+    ).payload
+    acc._apply_done(late_done)  # type: ignore[arg-type]
+    snap_after = acc.to_snapshot()
+    assert snap_after.phase == "done"
+    assert snap_after.status == "completed"
+    assert snap_after.finish_reason == "stop"
+    assert snap_after.reason_detail == "正常完成"
+    assert snap_after.usage == {"promptTokens": 12, "completionTokens": 8}
+    assert snap_after.telemetry == {"model": "m1"}
+    assert snap_after.total_ms == 321
+    assert snap_after.total_steps == 2
+
+    # 终态 phase 已由 phase_changed 置位但元信息尚空时，首次 done 帧应正常补空
+    acc_fill = TurnFrameAccumulator()
+    acc_fill.apply(
+        build_sse_frame(1, "run_started", {"runId": "r_fill", "conversationUid": "c_fill", "mode": "default"})
+    )
+    acc_fill.apply(build_sse_frame(2, "phase_changed", {"fromPhase": "ingress", "toPhase": "finalize"}))
+    acc_fill.apply(build_sse_frame(3, "phase_changed", {"fromPhase": "finalize", "toPhase": "done"}))
+    acc_fill.apply(
+        build_sse_frame(
+            4,
+            "done",
+            {
+                "finishReason": "stop",
+                "reasonDetail": "补空明细",
+                "usage": {"promptTokens": 42},
+                "telemetry": {"traceId": "t1"},
+                "totalMs": 100,
+                "totalSteps": 1,
+            },
+        )
+    )
+    snap_fill = acc_fill.to_snapshot()
+    assert snap_fill.phase == "done"
+    assert snap_fill.status == "completed"
+    assert snap_fill.finish_reason == "stop"
+    assert snap_fill.reason_detail == "补空明细"
+    assert snap_fill.usage == {"promptTokens": 42}
+    assert snap_fill.telemetry == {"traceId": "t1"}
+    assert snap_fill.total_ms == 100
+    assert snap_fill.total_steps == 1
+
 
 def test_citation_signature_rejects_non_finite_and_cycles() -> None:
     """_citation_signature 复用 _assert_json_finite，拦截 NaN/Infinity/循环引用。"""

@@ -28,6 +28,11 @@
   - **Schema/Py/TS 字段补齐**：`HitlFormField` 新增非可空对象字段 `metadata`（防止 `rows` 等 UI 扩展元数据被 `extra="ignore"` 静默剥离）；新增 `$defs.DoneUsage` 并在 `TurnUsage`、`TurnAuditRecord`、`done.usage` 补齐可选非负整数 `reasoningTokens`（Python `reasoning_tokens` / wire `reasoningTokens`，严拒负数、布尔与 `snake_case`）；`ThinkingDeltaPayload` 与 `ToolCallBlock` 补齐可选 `signature` 透传字段；
   - **跨端归约语义统一（P0-E）**：`TurnFrameAccumulator` 将非终态下的 `done(finishReason="circuit_breaker")` 统一收敛为 `phase="failed"` / `status="error"` 并严格坚守终态单调保护（已进入 `done`/`cancelled`/`failed`/`parked_hitl` 后不被后续 `done` 反向覆写，且 `phase="failed"` 或 `circuit_breaker` 终态下残余 `running` 步骤均标为 `"error"`）；重复 `step_start` 帧统一为保留既有 `retries`、`subagent_steps` 及本次未提供的关系标识字段；移除 `snapshot.py` 中两处不可达的 `if self._status == "idle"` 死分支；`SseEventFrame.model_validate(dict)` 增加按 `event` 精准派发校验；双端 `citationSignature`/`_citation_signature` 严格拦截 `NaN`/`Infinity`/循环引用/`undefined`；
   - **超长模块拆分**：Python `events.py` 拆分为 `_wire.py`、`event_payloads.py`、`events.py`（消除 `build_sse_frame`/`format_sse_frame` 校验样板重复）；`snapshot.py` 拆分为 `snapshot_models.py`、`snapshot.py`；TS `events.ts` 拆分为 `event-types.ts`、`_schema-validator.ts`、`events.ts`；全部业务源码均 `< 500 LOC` 且保持公开导出完全兼容。
+- **M37-Fix 盲审 P1 精准修复**：
+  - Python `SseEventFrame.model_validate`（`_dispatch_payload_by_event`）同步执行 `_assert_json_finite`、`_reject_wire_snake_case` 与 `_validate_wire_nested_camel`，阻断 `snake_case` 与非有限浮点数绕过校验；
+  - Python `TurnFrameAccumulator._apply_done` 将 `TERMINAL_TURN_PHASES` 保护提前至元信息赋值之前，进入终态后收到迟到 `done` 帧仅按需补空，不覆写既有 `finish_reason`/`reason_detail`/`usage`/`telemetry`/`total_ms`/`total_steps`，与 TS `turn-reducer.ts` 完全对称；
+  - TS `_schema-validator.ts` 修复组合 Schema 语义：`anyOf` 改为真正的 `some` 分支尝试（含 `null` 分支放行）；`isNullableSchema` 补齐 `oneOf`/`allOf`/`$ref` 与同级约束判断；`required` 且可空字段值为 `null` 时放行并保留 `null`；`allOf`/组合分支结合同级约束时使用原始输入校验以防提前裁剪未知键漏拦 `additionalProperties: false`；显式 `additionalProperties: false` 严格优先于 `x-extraPolicy: "allow"`；
+  - `scripts/contract-check.mjs` 的 `isNullableSchema` 同步补齐 `oneOf`/`allOf`/`$ref`，`matchesSchemaNode` 不再在 `$ref`/`anyOf`/`enum` 提前返回跳过同级约束，并支持 `required` 独立触发对象校验；`matchesSchemaObject` 支持同级 `allOf`/`oneOf`/`anyOf`。
 
 ## [1.0.0] - 2026-12-19
 

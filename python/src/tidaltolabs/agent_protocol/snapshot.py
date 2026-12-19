@@ -452,32 +452,46 @@ class TurnFrameAccumulator:
         self._steps[p.parent_step_id] = step.model_copy(update={"subagent_steps": subs})
 
     def _apply_done(self, p: DonePayload) -> None:
-        self._finish_reason = p.finish_reason
-        self._reason_detail = p.reason_detail
-        self._usage = dict(p.usage) if isinstance(p.usage, Mapping) else {}
-        self._telemetry = dict(p.telemetry) if isinstance(p.telemetry, Mapping) else self._telemetry
-        self._total_ms = p.total_ms if p.total_ms is not None else self._total_ms
-        self._total_steps = p.total_steps if p.total_steps is not None else self._total_steps
-        is_circuit_breaker = p.finish_reason == "circuit_breaker"
         if self._phase in TERMINAL_TURN_PHASES:
-            # 坚守终态单调保护：已进入 done/cancelled/failed/parked_hitl 后严禁反向覆写或产生分裂快照
-            self._status = _align_status_with_terminal_phase(self._phase, self._status, p.finish_reason)
-        elif is_circuit_breaker:
-            # P0-E 统一终态语义：circuit_breaker 与 error 对称收敛为 failed / error
-            self._status = "error"
-            self._phase = "failed"
-        elif p.finish_reason == "cancelled":
-            self._status = "cancelled"
-            self._phase = "cancelled"
-        elif p.finish_reason in {"hitl_paused", "disambiguation_required"}:
-            self._status = "awaiting_hitl"
-            self._phase = "parked_hitl"
-        elif p.finish_reason == "refused":
-            self._status = "refused"
-            self._phase = "done"
+            # 坚守终态单调保护：已进入 done/cancelled/failed/parked_hitl 后不覆写既有元信息，仅按需补空
+            if self._finish_reason is None:
+                self._finish_reason = p.finish_reason
+            if self._reason_detail is None and p.reason_detail is not None:
+                self._reason_detail = p.reason_detail
+            if not self._usage and isinstance(p.usage, Mapping):
+                self._usage = dict(p.usage)
+            if self._telemetry is None and isinstance(p.telemetry, Mapping):
+                self._telemetry = dict(p.telemetry)
+            if self._total_ms is None and p.total_ms is not None:
+                self._total_ms = p.total_ms
+            if self._total_steps is None and p.total_steps is not None:
+                self._total_steps = p.total_steps
+            self._status = _align_status_with_terminal_phase(
+                self._phase, self._status, self._finish_reason or p.finish_reason
+            )
         else:
-            self._status = "completed"
-            self._phase = "done"
+            self._finish_reason = p.finish_reason
+            self._reason_detail = p.reason_detail if p.reason_detail is not None else self._reason_detail
+            self._usage = dict(p.usage) if isinstance(p.usage, Mapping) else {}
+            self._telemetry = dict(p.telemetry) if isinstance(p.telemetry, Mapping) else self._telemetry
+            self._total_ms = p.total_ms if p.total_ms is not None else self._total_ms
+            self._total_steps = p.total_steps if p.total_steps is not None else self._total_steps
+            if p.finish_reason == "circuit_breaker":
+                # P0-E 统一终态语义：circuit_breaker 与 error 对称收敛为 failed / error
+                self._status = "error"
+                self._phase = "failed"
+            elif p.finish_reason == "cancelled":
+                self._status = "cancelled"
+                self._phase = "cancelled"
+            elif p.finish_reason in {"hitl_paused", "disambiguation_required"}:
+                self._status = "awaiting_hitl"
+                self._phase = "parked_hitl"
+            elif p.finish_reason == "refused":
+                self._status = "refused"
+                self._phase = "done"
+            else:
+                self._status = "completed"
+                self._phase = "done"
         self._finalize_running_steps("error" if self._phase == "failed" else "warn")
         self._clean_content = self._compute_clean_content()
         self._terminal_frame_seen = True
