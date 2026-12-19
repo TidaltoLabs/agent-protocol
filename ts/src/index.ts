@@ -7,6 +7,7 @@ export {
 export { InvalidTransitionError, ProtocolValidationError, type ProtocolErrorCode } from "./errors.js";
 export {
   ALLOWED_EVENTS,
+  FINISH_REASONS,
   buildSseFrame,
   formatSseFrame,
   parseSseFrame,
@@ -21,6 +22,7 @@ export {
   type ErrorPayload,
   type EvidenceMetaPayload,
   type EvidenceTablePayload,
+  type FinishReason,
   type HitlRequestEventPayload,
   type PhaseChangedPayload,
   type RunStartedPayload,
@@ -70,7 +72,14 @@ export type {
   TurnSnapshot,
   TurnSnapshotStatus
 } from "./snapshot.js";
-export { mergeTaskRecord, normalizeGuardSource, normalizeTaskStatus } from "./tasks.js";
+export {
+  GUARD_SOURCES,
+  TASK_STATUSES,
+  TERMINAL_TASK_STATUSES,
+  mergeTaskRecord,
+  normalizeGuardSource,
+  normalizeTaskStatus
+} from "./tasks.js";
 export type {
   ArtifactRef,
   AsyncTaskRecord,

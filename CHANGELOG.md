@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## [Unreleased]
+
+### 破坏性变更
+- **移除 BI 私有硬字段（收敛至通用 `metadata`）**：
+  - `EvidenceTablePayload` 移除 `scopeCode`、`scopeName`、`exportTicket`，新增 `metadata: dict[str, Any]` / `metadata?: Record<string, unknown>`；
+  - `EvidenceMetaPayload` 移除 `sqlTrace`（保留 `citations` 与 `metadata`）；
+  - `TurnSnapshot` 与 `TurnFrameAccumulator` 移除 `sql_trace` / `sqlTrace`；
+- **SSE 帧解析与序列化严格对齐 WHATWG §9.2.6 与有限 JSON**：
+  - `parse_sse_frame` / `parseSseFrame` 严格剥离可选前导 BOM、统一 CRLF/独立 CR、忽略注释行、按首个冒号仅剥单个 U+0020 空格（双空格 `event:` 触发 `UNKNOWN_EVENT_TYPE`），并强制校验 `id:` 存在时与 `seq` 严格相等；
+  - 双端拒绝 `NaN`/`Infinity`/`-Infinity`、循环引用及非有限浮点数溢出（如 `1e999`）；`TurnUsage.cache_hit_pct` 启用 `allow_inf_nan=False`；
+- **统一日期时间与异常语义**：
+  - 新增 `IsoDateTime` 强校验（拒绝 `int`/`float`/`bool`/纯数字串时间戳与非法公历日期），规范化输出微秒去尾零且 `+00:00`/`-00:00` 统一输出 `Z`；
+  - `normalize_task_status` / `normalizeTaskStatus` 与 `merge_task_record` / `mergeTaskRecord` 统一抛出 `ProtocolValidationError("INVALID_JSON_PAYLOAD", ...)`；`merge_task_record` / `mergeTaskRecord` 拒绝非字符串 `taskUid`；`normalize_guard_source` 拒绝非字符串输入并返回 `None`；
+  - Python `build_sse_frame` / `format_sse_frame` 对原始 `Mapping` 字典输入对称拒收 `snake_case` 键（直接传入强类型 `BaseModel` 实例仍允许 Python 字段名）；
+- **`TurnFrameAccumulator` 跃迁与终态收敛加固**：
+  - 校验 `phase_changed` 跃迁合法性与连续性（新增 `strict_transitions=False` 参数）；`phase` 进入终态后阻断 `run_started`/`hitl_request`/`content_delta` 等非终态帧改写状态与内容，仅放行同终态 `done`/`error` 收敛与异步任务更新；重复 `step_start` 清理 `retries` 与 `subagent_steps`；`subagent_step` 改为按 `(subagent_id, step_id)` 联合键匹配；`citations` 按 JSON 签名去重增量合并；终态 `done`/`error` 与既定 `phase` 对齐，杜绝分裂快照。
+
+### 新增与改进
+- **跨语言单一事实源 JSON Schema**：新增 `schema/protocol-v1.schema.json`（Draft 2020-12，`x-protocolVersion: "1.1.0"`）与 `scripts/sync-schema.mjs` 同步脚本，生成随包分发的 `python/src/tidaltolabs/agent_protocol/_schema.json` 与浏览器兼容 `ts/src/_schema.generated.ts`；TS 端切换为 Schema 驱动校验归一化器，双端常量集合统一从 Schema 派生；
+- **持久化消息模型前向兼容**：`CanonicalMessage` 与 6 个 `ContentBlock` 子类改继 `PersistedProtocolModel`（`extra="ignore"`）；
+- **同终态防倒退保护**：`merge_task_record` / `mergeTaskRecord` 对同终态重放锁定 `succeeded` 进度为 100、其余取 `max(prev, pct)`、非空字段冻结并仅允许补填缺值与 `summaryPayload` 缺键；
+- **占位符清理无副作用保留**：`strip_dangling_*_placeholders` 仅在实际删除悬空占位符时折叠空行并去首尾空白；
+- **新增导出**：Python 新增导出 `FINISH_REASONS`、`FinishReason`、`GUARD_SOURCES`、`IsoDateTime`、`TASK_STATUSES`、`TERMINAL_TASK_STATUSES`；TS 新增导出 `FINISH_REASONS`、`FinishReason`、`TASK_STATUSES`、`TERMINAL_TASK_STATUSES`、`GUARD_SOURCES`。
+
 ## [1.0.0] - 2026-12-19
 
 - **正式版 GA 发布**：全 8 仓锁步升版至 `1.0.0`（PyPI `1.0.0` / npm `latest: 1.0.0`），冻结 SSE v1 19 帧与 LT 12 态公开契约及 `"sideEffects": false`。

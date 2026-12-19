@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal, TypeGuard
+from typing import Any, Literal, TypeGuard, cast
 
+from tidaltolabs.agent_protocol._schema import load_protocol_schema
 from tidaltolabs.agent_protocol.errors import InvalidTransitionError
 
 TurnPhase = Literal[
@@ -21,43 +22,20 @@ TurnPhase = Literal[
     "cancelled",
 ]
 
-TURN_PHASES: tuple[TurnPhase, ...] = (
-    "ingress",
-    "route",
-    "reconcile",
-    "call_llm",
-    "act_tools",
-    "exit_gate",
-    "synthesis",
-    "parked_hitl",
-    "finalize",
-    "done",
-    "failed",
-    "cancelled",
-)
+_SCHEMA = load_protocol_schema()
+_DEFS: dict[str, Any] = _SCHEMA["$defs"]
+
+TURN_PHASES: tuple[TurnPhase, ...] = tuple(cast(list[TurnPhase], _DEFS["TurnPhase"]["enum"]))
 
 _TURN_PHASE_SET: frozenset[str] = frozenset(TURN_PHASES)
 
-TERMINAL_TURN_PHASES: frozenset[TurnPhase] = frozenset({
-    "done",
-    "failed",
-    "cancelled",
-    "parked_hitl",
-})
+TERMINAL_TURN_PHASES: frozenset[TurnPhase] = frozenset(
+    cast(list[TurnPhase], _DEFS["TerminalTurnPhase"]["enum"])
+)
 
 ALLOWED_TRANSITIONS: dict[TurnPhase, frozenset[TurnPhase]] = {
-    "ingress": frozenset({"route", "finalize", "failed", "cancelled"}),
-    "route": frozenset({"reconcile", "parked_hitl", "finalize", "failed", "cancelled"}),
-    "reconcile": frozenset({"call_llm", "synthesis", "finalize", "failed", "cancelled"}),
-    "call_llm": frozenset({"act_tools", "exit_gate", "finalize", "failed", "cancelled"}),
-    "act_tools": frozenset({"reconcile", "parked_hitl", "synthesis", "finalize", "failed", "cancelled"}),
-    "exit_gate": frozenset({"reconcile", "synthesis", "finalize", "failed", "cancelled"}),
-    "synthesis": frozenset({"finalize", "failed", "cancelled"}),
-    "finalize": frozenset({"done", "cancelled", "failed", "parked_hitl"}),
-    "done": frozenset(),
-    "failed": frozenset(),
-    "cancelled": frozenset(),
-    "parked_hitl": frozenset(),
+    cast(TurnPhase, from_phase): frozenset(cast(list[TurnPhase], to_phases))
+    for from_phase, to_phases in _SCHEMA["x-allowedTransitions"].items()
 }
 
 

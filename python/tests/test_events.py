@@ -79,13 +79,13 @@ def test_parse_all_19_valid_events() -> None:
                 "columns": ["A"],
                 "rows": [{"A": 1}],
                 "totalRows": 1,
-                "scopeCode": "org.exam",
                 "maskedColumns": ["id_no"],
+                "metadata": {"scopeCode": "org.exam"},
             },
         ),
         (
             "evidence_meta",
-            {"seq": 13, "citations": [{"label": "体检空间"}], "sqlTrace": {"datasource": "starrocks"}},
+            {"seq": 13, "citations": [{"label": "体检空间"}], "metadata": {"sqlTrace": {"datasource": "starrocks"}}},
         ),
         (
             "hitl_request",
@@ -160,7 +160,7 @@ def test_golden_fixture_file_if_present() -> None:
 
 
 def test_build_sse_frame_to_sse_and_v1_fields() -> None:
-    """验证 build_sse_frame / to_sse 零往返构建及 scopeCode/circuit_breaker 契约。"""
+    """验证 build_sse_frame / to_sse 零往返构建及 metadata 收敛与 circuit_breaker 契约。"""
     tbl = build_sse_frame(
         5,
         "evidence_table",
@@ -170,13 +170,12 @@ def test_build_sse_frame_to_sse_and_v1_fields() -> None:
             "columns": ["指标"],
             "rows": [[1]],
             "totalRows": 1,
-            "scopeCode": "org.health",
-            "scopeName": "健康域",
+            "metadata": {"scopeCode": "org.health", "scopeName": "健康域"},
         },
     )
     assert isinstance(tbl.payload, EvidenceTablePayload)
-    assert tbl.payload.scope_code == "org.health"
-    assert tbl.payload.scope_name == "健康域"
+    assert tbl.payload.metadata["scopeCode"] == "org.health"
+    assert tbl.payload.metadata["scopeName"] == "健康域"
     sse_str = tbl.to_sse()
     assert sse_str.startswith("id: 5\nevent: evidence_table\n")
     assert '"scopeCode": "org.health"' in sse_str
@@ -205,7 +204,7 @@ def test_step_start_hidden_and_is_meta_contract() -> None:
     meta_frame = build_sse_frame(
         2,
         "step_start",
-        {"stepId": "s2", "toolName": "expand", "title": "扩展工具", "hidden": True, "is_meta": True},
+        {"stepId": "s2", "toolName": "expand", "title": "扩展工具", "hidden": True, "isMeta": True},
     )
     assert isinstance(meta_frame.payload, StepStartPayload)
     assert meta_frame.payload.hidden is True
@@ -217,6 +216,18 @@ def test_step_start_hidden_and_is_meta_contract() -> None:
     assert isinstance(parsed.payload, StepStartPayload)
     assert parsed.payload.hidden is True
     assert parsed.payload.is_meta is True
+
+    # 原始字典输入严禁 snake_case，直接传入强类型 BaseModel 实例仍正常序列化
+    with pytest.raises(ProtocolValidationError) as snake_exc:
+        build_sse_frame(2, "step_start", {"stepId": "s2", "toolName": "expand", "title": "扩展工具", "is_meta": True})
+    assert snake_exc.value.error_code == "INVALID_JSON_PAYLOAD"
+    model_frame = build_sse_frame(
+        2,
+        "step_start",
+        StepStartPayload(seq=2, step_id="s2", tool_name="expand", title="扩展工具", hidden=True, is_meta=True),
+    )
+    assert isinstance(model_frame.payload, StepStartPayload)
+    assert model_frame.payload.is_meta is True
 
     with pytest.raises(ProtocolValidationError) as exc_info:
         format_sse_frame("phase_changed", {"seq": 3, "fromPhase": "ingress", "toPhase": "bogus"})

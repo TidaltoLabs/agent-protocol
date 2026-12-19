@@ -98,7 +98,6 @@ export interface TurnSnapshot {
   customArtifacts: CustomArtifactRecord[];
   evidenceTables: Array<Record<string, unknown>>;
   citations: Array<Record<string, unknown>>;
-  sqlTrace?: Record<string, unknown> | null;
   evidenceMeta: Record<string, unknown>;
   contextCompacted?: Record<string, unknown> | null;
   pendingHitl?: HitlRequestPayload | null;

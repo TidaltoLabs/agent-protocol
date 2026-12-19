@@ -145,10 +145,11 @@ describe("M06 beta.4 protocol hardening", () => {
       columns: ["a", "b"],
       rows: [{ a: 1, b: null }],
       totalRows: 1,
-      exportTicket: null
+      metadata: { scopeCode: "org.a" },
+      extraNull: null
     } as unknown as Parameters<typeof formatSseFrame>[1]);
     expect(tblSse).toContain('"b":null');
-    expect(tblSse).not.toContain('"exportTicket":null');
+    expect(tblSse).not.toContain('"extraNull":null');
 
     // 2. 可选与嵌套 snake_case 必须被 TS 拦截
     for (const badSnake of [

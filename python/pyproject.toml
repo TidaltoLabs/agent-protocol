@@ -41,6 +41,7 @@ dev = [
   "pytest-cov>=5.0",
   "ruff>=0.8",
   "mypy>=1.11",
+  "hypothesis>=6.100",
 ]
 
 [project.urls]
@@ -50,6 +51,7 @@ Issues = "https://github.com/TidaltoLabs/agent-protocol/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tidaltolabs"]
+artifacts = ["src/tidaltolabs/agent_protocol/_schema.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

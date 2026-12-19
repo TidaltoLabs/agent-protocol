@@ -368,9 +368,10 @@ def test_b6_rc_accumulator_monotonicity_and_task_freeze() -> None:
     acc = TurnFrameAccumulator(run_id="r1", conversation_uid="c1", mode="default")
     acc.apply(build_sse_frame(1, "run_started", {"runId": "r1", "conversationUid": "c1", "mode": "default"}))
     acc.apply(build_sse_frame(2, "chart", {"chartId": "c1", "chartType": "bar", "title": "柱图"}))
-    acc.apply(build_sse_frame(3, "phase_changed", {"fromPhase": "ingress", "toPhase": "done", "step": 0}))
-    acc.apply(build_sse_frame(4, "done", {"finishReason": "stop", "usage": {}}))
-    acc.apply(build_sse_frame(5, "error", {"errorCode": "LATE", "message": "late error", "retryable": False}))
+    acc.apply(build_sse_frame(3, "phase_changed", {"fromPhase": "ingress", "toPhase": "finalize", "step": 0}))
+    acc.apply(build_sse_frame(4, "phase_changed", {"fromPhase": "finalize", "toPhase": "done", "step": 0}))
+    acc.apply(build_sse_frame(5, "done", {"finishReason": "stop", "usage": {}}))
+    acc.apply(build_sse_frame(6, "error", {"errorCode": "LATE", "message": "late error", "retryable": False}))
     snap = acc.to_snapshot()
     assert snap.phase == "done"
     assert "diagramCode" not in snap.charts[0]

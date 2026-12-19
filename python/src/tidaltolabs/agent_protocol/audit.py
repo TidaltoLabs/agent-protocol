@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import Field, field_validator
 
-from tidaltolabs.agent_protocol.messages import PersistedProtocolModel
+from tidaltolabs.agent_protocol.messages import IsoDateTime, PersistedProtocolModel
 from tidaltolabs.agent_protocol.phases import TurnPhase
 from tidaltolabs.agent_protocol.tasks import GuardSource
 
@@ -49,7 +48,7 @@ class TurnAuditRecord(PersistedProtocolModel):
     phase: TurnPhase | None = None
     transition_count: int = Field(default=0, ge=0)
     telemetry: dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime | None = None
+    created_at: IsoDateTime | None = None
 
     @field_validator("guard_source", mode="before")
     @classmethod
@@ -89,4 +88,4 @@ class ToolAuditRecord(PersistedProtocolModel):
     args_summary: dict[str, Any] = Field(default_factory=dict)
     result_summary: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime | None = None
+    created_at: IsoDateTime | None = None

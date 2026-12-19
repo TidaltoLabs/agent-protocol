@@ -79,7 +79,7 @@ describe("SSE v1 帧解析与序列化", () => {
         }
       ],
       ["evidence_table", { seq: 12, tableId: "t1", title: "表", columns: ["A"], rows: [{ A: 1 }], totalRows: 1 }],
-      ["evidence_meta", { seq: 13, citations: [{ label: "体检空间" }], sqlTrace: { datasource: "starrocks" } }],
+      ["evidence_meta", { seq: 13, citations: [{ label: "体检空间" }], metadata: { sqlTrace: { datasource: "starrocks" } } }],
       ["hitl_request", { seq: 14, requestId: "h1", kind: "approval", prompt: "确认？", options: [] }],
       ["async_task_created", { seq: 15, taskUid: "tsk_1", taskType: "deep_report", title: "报告", status: "queued" }],
       ["async_task_updated", { seq: 16, taskUid: "tsk_1", status: "running", progressPct: 50 }],
@@ -185,13 +185,12 @@ describe("SSE v1 帧解析与序列化", () => {
         columns: ["a"],
         rows: [[1]],
         totalRows: 1,
-        scopeCode: "org.exam",
-        scopeName: "体检域"
+        metadata: { scopeCode: "org.exam", scopeName: "体检域" }
       })
     );
     const tblPayload = tbl.payload as EvidenceTablePayload;
-    expect(tblPayload.scopeCode).toBe("org.exam");
-    expect(tblPayload.scopeName).toBe("体检域");
+    expect(tblPayload.metadata?.scopeCode).toBe("org.exam");
+    expect(tblPayload.metadata?.scopeName).toBe("体检域");
 
     const hitl = parseSseFrame(
       'id: 2\nevent: hitl_request\ndata: {"seq":2,"requestId":"h2","kind":"disambiguation","entityType":"person","prompt":"选哪一个","options":[{"id":"p1","label":"张三"}]}\n\n'

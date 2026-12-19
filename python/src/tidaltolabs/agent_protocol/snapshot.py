@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import Field
 
+from tidaltolabs.agent_protocol.errors import InvalidTransitionError
 from tidaltolabs.agent_protocol.events import (
     AsyncTaskCreatedPayload,
     AsyncTaskUpdatedPayload,
@@ -28,11 +30,13 @@ from tidaltolabs.agent_protocol.events import (
     StepStartPayload,
     SubagentStepPayload,
     ThinkingDeltaPayload,
+    _json_default,
 )
 from tidaltolabs.agent_protocol.messages import PersistedProtocolModel
 from tidaltolabs.agent_protocol.phases import (
     TERMINAL_TURN_PHASES,
     TurnPhase,
+    is_allowed_transition,
 )
 from tidaltolabs.agent_protocol.placeholders import (
     strip_dangling_artifact_placeholders,
@@ -165,7 +169,6 @@ class TurnSnapshot(PersistedProtocolModel):
     custom_artifacts: list[CustomArtifactRecord] = Field(default_factory=list)
     evidence_tables: list[dict[str, Any]] = Field(default_factory=list)
     citations: list[dict[str, Any]] = Field(default_factory=list)
-    sql_trace: dict[str, Any] | None = None
     evidence_meta: dict[str, Any] = Field(default_factory=dict)
     context_compacted: dict[str, Any] | None = None
     pending_hitl: HitlRequestPayload | None = None
@@ -225,8 +228,35 @@ def _merge_custom_artifact(
     )
 
 
+def _align_status_with_terminal_phase(
+    phase: TurnPhase,
+    current_status: TurnSnapshotStatus,
+    finish_reason: str | None = None,
+) -> TurnSnapshotStatus:
+    """将快照 status 与既定终态 phase 严格对齐，避免出现 status='completed'/phase='failed' 分裂快照。"""
+    if phase == "failed":
+        return "error"
+    if phase == "cancelled":
+        return "cancelled"
+    if phase == "parked_hitl":
+        return "awaiting_hitl"
+    if finish_reason == "refused" or current_status == "refused":
+        return "refused"
+    return "completed"
+
+
 class TurnFrameAccumulator:
-    """服务端 SSE v1 帧有状态归约器，与前端 `reduceTurnFrame` 对称产出 `TurnSnapshot`。"""
+    """服务端 SSE v1 帧有状态归约器，与前端 `reduceTurnFrame` 对称产出 `TurnSnapshot`。
+
+    参数说明：
+    - `strict_transitions`: 为 `True` 时遇到非法阶段跃迁或不连续 `from_phase` 立即抛出
+      `InvalidTransitionError`；为 `False`（默认）时静默忽略以保障宽松历史回放。
+
+    `extra` 聚合策略：
+    - 各事件负载通过 `extra="allow"` 保留未知扩展字段以便前向兼容传输，但 `TurnFrameAccumulator`
+      默认不将事件顶层未知 `extra` 键合并进固定结构的 `TurnSnapshot`，防止污染持久化快照；
+      业务侧如需提取扩展字段，请在消费 `SseEventFrame.payload.model_extra` 时自行处理。
+    """
 
     def __init__(
         self,
@@ -235,8 +265,10 @@ class TurnFrameAccumulator:
         conversation_uid: str = "",
         mode: str = "default",
         enforce_monotonic_seq: bool = True,
+        strict_transitions: bool = False,
     ) -> None:
         self._enforce_monotonic_seq = enforce_monotonic_seq
+        self._strict_transitions = strict_transitions
         self._last_seq = 0
         self._frame_count = 0
         self._run_id = run_id
@@ -255,7 +287,7 @@ class TurnFrameAccumulator:
         self._custom_artifacts: dict[str, CustomArtifactRecord] = {}
         self._tables: dict[str, dict[str, Any]] = {}
         self._citations: list[dict[str, Any]] = []
-        self._sql_trace: dict[str, Any] | None = None
+        self._citation_keys: set[str] = set()
         self._evidence_meta: dict[str, Any] = {}
         self._context_compacted: dict[str, Any] | None = None
         self._pending_hitl: HitlRequestPayload | None = None
@@ -339,6 +371,11 @@ class TurnFrameAccumulator:
             p, (AsyncTaskCreatedPayload, AsyncTaskUpdatedPayload)
         ):
             return
+        # 终态阶段单调保护：phase 已进入终态时，仅允许同终态 done/error 收敛与异步任务账本更新
+        if self._phase in TERMINAL_TURN_PHASES and not isinstance(
+            p, (DonePayload, ErrorPayload, AsyncTaskCreatedPayload, AsyncTaskUpdatedPayload)
+        ):
+            return
         if self._status == "idle" and not isinstance(p, (HitlRequestEventPayload, DonePayload, ErrorPayload)):
             self._status = "streaming"
 
@@ -348,6 +385,7 @@ class TurnFrameAccumulator:
             self._mode = p.mode
             self._status = "streaming"
             self._error = None
+            self._pending_hitl = None
             if self._phase is None:
                 self._phase = "ingress"
                 self._transitions = []
@@ -355,6 +393,18 @@ class TurnFrameAccumulator:
             if not p.is_subagent:
                 # 终态单调保护：已进入终态时同时忽略阶段覆写与迟到跃迁追加，确保 transitions[-1] 与 phase 一致
                 if self._phase in TERMINAL_TURN_PHASES:
+                    return
+                if not is_allowed_transition(p.from_phase, p.to_phase):
+                    if self._strict_transitions:
+                        raise InvalidTransitionError(p.from_phase, p.to_phase)
+                    return
+                if self._phase is not None and p.from_phase != self._phase:
+                    if self._strict_transitions:
+                        raise InvalidTransitionError(
+                            self._phase,
+                            p.to_phase,
+                            f"当前阶段为 {self._phase!r}，收到不连续跃迁来源 {p.from_phase!r}",
+                        )
                     return
                 self._phase = p.to_phase
                 self._transitions.append(
@@ -413,6 +463,8 @@ class TurnFrameAccumulator:
                         "error_code": None,
                         "result_summary": None,
                         "masked": False,
+                        "retries": [],
+                        "subagent_steps": [],
                     }
                 )
             else:
@@ -468,7 +520,7 @@ class TurnFrameAccumulator:
             subs = list(step.subagent_steps)
             existing_idx: int | None = None
             for idx, cur_sub in enumerate(subs):
-                if cur_sub.step_id == p.step_id:
+                if (cur_sub.subagent_id, cur_sub.step_id) == (p.subagent_id, p.step_id):
                     existing_idx = idx
                     break
             prev_sub = subs[existing_idx] if existing_idx is not None else None
@@ -501,17 +553,26 @@ class TurnFrameAccumulator:
                 subs.append(sub_item)
             self._steps[p.parent_step_id] = step.model_copy(update={"subagent_steps": subs})
         elif isinstance(p, ChartArtifactPayload):
-            self._charts[p.chart_id] = p.model_dump(by_alias=True, exclude_none=True, exclude={"seq"})
+            self._charts[p.chart_id] = p.model_dump(mode="python", by_alias=True, exclude_none=True, exclude={"seq"})
         elif isinstance(p, CustomArtifactPayload):
             prev_art = self._custom_artifacts.get(p.artifact_id)
             self._custom_artifacts[p.artifact_id] = _merge_custom_artifact(prev_art, p)
         elif isinstance(p, EvidenceTablePayload):
-            self._tables[p.table_id] = p.model_dump(by_alias=True, exclude_none=True, exclude={"seq"})
+            self._tables[p.table_id] = p.model_dump(mode="python", by_alias=True, exclude_none=True, exclude={"seq"})
         elif isinstance(p, EvidenceMetaPayload):
             if p.citations:
-                self._citations = list(p.citations)
-            if p.sql_trace is not None:
-                self._sql_trace = dict(p.sql_trace)
+                for citation in p.citations:
+                    sig = json.dumps(
+                        citation,
+                        sort_keys=True,
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                        allow_nan=False,
+                        default=_json_default,
+                    )
+                    if sig not in self._citation_keys:
+                        self._citation_keys.add(sig)
+                        self._citations.append(dict(citation))
             if p.metadata:
                 self._evidence_meta.update(p.metadata)
         elif isinstance(p, HitlRequestEventPayload):
@@ -563,33 +624,44 @@ class TurnFrameAccumulator:
             self._telemetry = dict(p.telemetry) if isinstance(p.telemetry, Mapping) else self._telemetry
             self._total_ms = p.total_ms if p.total_ms is not None else self._total_ms
             self._total_steps = p.total_steps if p.total_steps is not None else self._total_steps
-            if p.finish_reason == "cancelled":
-                self._status = "cancelled"
-            elif p.finish_reason in {"hitl_paused", "disambiguation_required"}:
-                self._status = "awaiting_hitl"
-            elif p.finish_reason == "refused":
-                self._status = "refused"
+            if self._phase in TERMINAL_TURN_PHASES:
+                self._status = _align_status_with_terminal_phase(self._phase, self._status, p.finish_reason)
             else:
-                self._status = "completed"
-            if self._phase is None or self._phase not in TERMINAL_TURN_PHASES:
                 if p.finish_reason == "cancelled":
+                    self._status = "cancelled"
                     self._phase = "cancelled"
                 elif p.finish_reason in {"hitl_paused", "disambiguation_required"}:
+                    self._status = "awaiting_hitl"
                     self._phase = "parked_hitl"
+                elif p.finish_reason == "refused":
+                    self._status = "refused"
+                    self._phase = "done"
                 else:
+                    self._status = "completed"
                     self._phase = "done"
             self._finalize_running_steps("warn")
             self._clean_content = self._compute_clean_content()
             self._terminal_frame_seen = True
         elif isinstance(p, ErrorPayload):
-            self._status = "error"
-            if self._phase not in TERMINAL_TURN_PHASES:
+            if self._phase in TERMINAL_TURN_PHASES:
+                if self._phase == "failed":
+                    self._status = "error"
+                    self._error = {
+                        "errorCode": p.error_code,
+                        "message": p.message,
+                        "retryable": p.retryable,
+                    }
+                else:
+                    # 非 failed 终态下收到 error 帧：对齐既定终态且不覆写 _status / _error
+                    self._status = _align_status_with_terminal_phase(self._phase, self._status)
+            else:
+                self._status = "error"
                 self._phase = "failed"
-            self._error = {
-                "errorCode": p.error_code,
-                "message": p.message,
-                "retryable": p.retryable,
-            }
+                self._error = {
+                    "errorCode": p.error_code,
+                    "message": p.message,
+                    "retryable": p.retryable,
+                }
             self._finalize_running_steps("error")
             self._terminal_frame_seen = True
 
@@ -622,7 +694,6 @@ class TurnFrameAccumulator:
             custom_artifacts=list(self._custom_artifacts.values()),
             evidence_tables=list(self._tables.values()),
             citations=list(self._citations),
-            sql_trace=dict(self._sql_trace) if self._sql_trace is not None else None,
             evidence_meta=dict(self._evidence_meta),
             context_compacted=dict(self._context_compacted) if self._context_compacted is not None else None,
             pending_hitl=self._pending_hitl,

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
-from typing import Any, Literal
+from datetime import datetime
+from typing import Any, Literal, NoReturn, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 from pydantic.alias_generators import to_camel
 
+from tidaltolabs.agent_protocol._schema import load_protocol_schema
 from tidaltolabs.agent_protocol.errors import ProtocolValidationError
 from tidaltolabs.agent_protocol.phases import TurnPhase
 from tidaltolabs.agent_protocol.tasks import (
@@ -41,27 +44,102 @@ SseEventType = Literal[
     "error",
 ]
 
-ALLOWED_EVENTS: frozenset[str] = frozenset({
-    "run_started",
-    "thinking_delta",
-    "content_delta",
-    "content_reset",
-    "context_compacted",
-    "step_start",
-    "step_retry",
-    "step_end",
-    "subagent_step",
-    "chart",
-    "custom_artifact",
-    "evidence_table",
-    "evidence_meta",
-    "hitl_request",
-    "async_task_created",
-    "async_task_updated",
-    "phase_changed",
-    "done",
-    "error",
-})
+FinishReason = Literal[
+    "stop",
+    "max_steps",
+    "cancelled",
+    "hitl_paused",
+    "refused",
+    "disambiguation_required",
+    "circuit_breaker",
+]
+
+_DEFS: dict[str, Any] = load_protocol_schema()["$defs"]
+
+ALLOWED_EVENTS: frozenset[str] = frozenset(cast(list[str], _DEFS["SseEventType"]["enum"]))
+FINISH_REASONS: tuple[FinishReason, ...] = tuple(cast(list[FinishReason], _DEFS["FinishReason"]["enum"]))
+
+
+def _reject_json_constant(constant: str) -> NoReturn:
+    """拒绝 JSON 中的非标准数值常量（NaN / Infinity / -Infinity）。"""
+    raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE 负载禁止非有限数值常量: {constant}")
+
+
+def _format_iso_datetime(value: datetime) -> str:
+    """将 Python datetime 格式化为与 TypeScript 字节级等价的 ISO-8601 字符串。
+
+    微秒部分去除尾随零；零时区偏移（`+00:00` / `-00:00`）统一输出为 `Z`。
+    """
+    iso = value.isoformat()
+    if value.microsecond:
+        head, tail = iso.split(".", 1)
+        frac_end = 0
+        while frac_end < len(tail) and tail[frac_end].isdigit():
+            frac_end += 1
+        frac = tail[:frac_end].rstrip("0")
+        rest = tail[frac_end:]
+        iso = f"{head}.{frac}{rest}" if frac else f"{head}{rest}"
+    if iso.endswith("+00:00") or iso.endswith("-00:00"):
+        iso = f"{iso[:-6]}Z"
+    return iso
+
+
+def _json_default(value: Any) -> Any:
+    """线缆 JSON 序列化默认转换器：`datetime` 规范为 RFC 3339 / `Z`，其余回退 `str`。"""
+    if isinstance(value, datetime):
+        return _format_iso_datetime(value)
+    return str(value)
+
+
+def _assert_json_finite(value: Any, path: str = "$", _seen: set[int] | None = None) -> None:
+    """递归校验 JSON 载荷不含 `NaN`、`Infinity`、`-Infinity` 与循环引用。
+
+    参数:
+        value: 待校验的任意 Python 对象。
+        path: 当前 JSONPath，用于生成清晰报错信息。
+        _seen: 当前递归栈中活跃容器的 `id()` 集合（回溯时移除，允许无环共享引用）。
+
+    异常:
+        ProtocolValidationError: 检测到非有限浮点或循环引用时抛出 `INVALID_JSON_PAYLOAD`。
+    """
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"{path} 包含非有限浮点数: {value!r}")
+        return
+    if isinstance(value, Mapping):
+        seen = _seen if _seen is not None else set()
+        obj_id = id(value)
+        if obj_id in seen:
+            raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"{path} 存在循环引用")
+        seen.add(obj_id)
+        try:
+            for key, item in value.items():
+                if isinstance(key, float) and not math.isfinite(key):
+                    raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"{path} 字典键包含非有限浮点数: {key!r}")
+                _assert_json_finite(item, f"{path}.{key}", seen)
+        finally:
+            seen.remove(obj_id)
+        return
+    if isinstance(value, (list, tuple)):
+        seen = _seen if _seen is not None else set()
+        obj_id = id(value)
+        if obj_id in seen:
+            raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"{path} 存在循环引用")
+        seen.add(obj_id)
+        try:
+            for idx, item in enumerate(value):
+                _assert_json_finite(item, f"{path}[{idx}]", seen)
+        finally:
+            seen.remove(obj_id)
+
+
+def _dumps_wire_json(data: Mapping[str, Any]) -> str:
+    """以严格有限数值与统一时间格式将载荷字典序列化为线缆 JSON 字符串。"""
+    _assert_json_finite(data)
+    try:
+        return json.dumps(data, ensure_ascii=False, allow_nan=False, default=_json_default)
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE 载荷 JSON 序列化失败: {exc}") from exc
 
 
 class SsePayloadBase(BaseModel):
@@ -87,40 +165,30 @@ def _reject_wire_snake_case(data: Mapping[str, Any], model_cls: type[BaseModel],
             )
 
 
-def _reject_conflicting_aliases(data: Mapping[str, Any], model_cls: type[BaseModel], context: str) -> None:
-    """禁止在同一输入字典中同时传入同一协议字段的 snake_case 与 camelCase 键，防止 extra='allow' 泄露旧名。"""
-    for fname, finfo in model_cls.model_fields.items():
-        alias = finfo.alias
-        if alias and alias != fname and fname in data and alias in data:
-            raise ProtocolValidationError(
-                "INVALID_JSON_PAYLOAD",
-                f"{context} 负载存在冲突别名字段: {fname} 与 {alias} 不能同时出现",
-            )
-
-
-def _validate_wire_nested_camel(event_name: str, parsed: Mapping[str, Any], *, conflict_only: bool = False) -> None:
-    """递归校验常见嵌套协议子模型遵守命名契约。"""
-    checker = _reject_conflicting_aliases if conflict_only else _reject_wire_snake_case
+def _validate_wire_nested_camel(event_name: str, parsed: Mapping[str, Any]) -> None:
+    """递归校验常见嵌套协议子模型严格使用 camelCase 键名。"""
     if event_name == "hitl_request":
         options = parsed.get("options")
         if isinstance(options, list):
             for idx, opt in enumerate(options):
                 if isinstance(opt, Mapping):
-                    checker(opt, HitlOption, f"hitl_request.options[{idx}]")
+                    _reject_wire_snake_case(opt, HitlOption, f"hitl_request.options[{idx}]")
         fields = parsed.get("fields")
         if isinstance(fields, list):
             for idx, fld in enumerate(fields):
                 if isinstance(fld, Mapping):
-                    checker(fld, HitlFormField, f"hitl_request.fields[{idx}]")
+                    _reject_wire_snake_case(fld, HitlFormField, f"hitl_request.fields[{idx}]")
                     sub_opts = fld.get("options")
                     if isinstance(sub_opts, list):
                         for oidx, opt in enumerate(sub_opts):
                             if isinstance(opt, Mapping):
-                                checker(opt, HitlOption, f"hitl_request.fields[{idx}].options[{oidx}]")
+                                _reject_wire_snake_case(
+                                    opt, HitlOption, f"hitl_request.fields[{idx}].options[{oidx}]"
+                                )
     elif event_name == "async_task_updated":
         artifact = parsed.get("artifact")
         if isinstance(artifact, Mapping):
-            checker(artifact, ArtifactRef, "async_task_updated.artifact")
+            _reject_wire_snake_case(artifact, ArtifactRef, "async_task_updated.artifact")
 
 
 class RunStartedPayload(SsePayloadBase):
@@ -253,7 +321,7 @@ class CustomArtifactPayload(SsePayloadBase):
 
 
 class EvidenceTablePayload(SsePayloadBase):
-    """结构化明细表格证据负载（单帧单表，统一使用 scopeCode/scopeName 通用域标识）。"""
+    """结构化明细表格证据负载（单帧单表，业务域标识统一放入 metadata）。"""
 
     table_id: str = Field(min_length=1)
     title: str
@@ -261,17 +329,14 @@ class EvidenceTablePayload(SsePayloadBase):
     rows: list[dict[str, Any] | list[Any]]
     total_rows: StrictInt = Field(ge=0)
     truncated: StrictBool = False
-    export_ticket: str | None = None
-    scope_code: str | None = None
-    scope_name: str | None = None
     masked_columns: list[str] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class EvidenceMetaPayload(SsePayloadBase):
-    """引用来源、SQL 溯源等通用结构化元数据证据负载。"""
+    """通用引用来源与结构化元数据证据负载（数据源审计信息统一放入 metadata）。"""
 
     citations: list[dict[str, Any]] = Field(default_factory=list)
-    sql_trace: dict[str, Any] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -330,15 +395,7 @@ class PhaseChangedPayload(SsePayloadBase):
 class DonePayload(SsePayloadBase):
     """回合结束终态负载。"""
 
-    finish_reason: Literal[
-        "stop",
-        "max_steps",
-        "cancelled",
-        "hitl_paused",
-        "refused",
-        "disambiguation_required",
-        "circuit_breaker",
-    ]
+    finish_reason: FinishReason
     reason_detail: str | None = None
     usage: dict[str, Any] = Field(default_factory=dict)
     telemetry: dict[str, Any] | None = None
@@ -424,9 +481,9 @@ class SseEventFrame(BaseModel):
 
     def to_sse(self) -> str:
         """零中间字符串往返直接输出标准 SSE v1 文本帧（附带 `id:`）。"""
-        dumped = self.payload.model_dump(by_alias=True, exclude_none=True)
+        dumped = self.payload.model_dump(mode="python", by_alias=True, exclude_none=True)
         dumped["seq"] = self.seq
-        return f"id: {self.seq}\nevent: {self.event}\ndata: {json.dumps(dumped, ensure_ascii=False, default=str)}\n\n"
+        return f"id: {self.seq}\nevent: {self.event}\ndata: {_dumps_wire_json(dumped)}\n\n"
 
 
 def build_sse_frame(seq: int, event_name: str, payload: Mapping[str, Any] | BaseModel) -> SseEventFrame:
@@ -438,14 +495,15 @@ def build_sse_frame(seq: int, event_name: str, payload: Mapping[str, Any] | Base
 
     model_cls = _PAYLOAD_MODELS[event_name]
     if isinstance(payload, BaseModel):
-        raw_dict = payload.model_dump(by_alias=True, exclude_none=True)
+        raw_dict = payload.model_dump(mode="python", by_alias=True, exclude_none=True)
     elif isinstance(payload, Mapping):
         raw_dict = dict(payload)
-        _reject_conflicting_aliases(raw_dict, model_cls, event_name)
-        _validate_wire_nested_camel(event_name, raw_dict, conflict_only=True)
+        _reject_wire_snake_case(raw_dict, model_cls, event_name)
+        _validate_wire_nested_camel(event_name, raw_dict)
     else:
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "payload 必须为 Mapping 或 BaseModel")
     raw_dict["seq"] = seq
+    _assert_json_finite(raw_dict)
 
     try:
         validated = model_cls.model_validate(raw_dict)
@@ -460,17 +518,37 @@ def build_sse_frame(seq: int, event_name: str, payload: Mapping[str, Any] | Base
 
 
 def parse_sse_frame(raw: str) -> SseEventFrame:
-    """将标准 SSE v1 文本帧解析为强类型 SseEventFrame，不合法时抛出 ProtocolValidationError。"""
+    """按 WHATWG §9.2.6 严格解析标准 SSE v1 文本帧并返回强类型 SseEventFrame。
+
+    校验顺序：`event` -> `data` JSON（拒收 NaN/Inf）-> `seq` 正整数 -> `id:` 与 `seq` 一致
+    -> 禁收 `snake_case` -> Pydantic 强类型校验。
+    """
     if not raw or not isinstance(raw, str):
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "SSE 帧内容为空")
 
+    # 剥离可选前导 BOM，并统一 CRLF / 独立 CR 为 LF
+    cleaned_raw = raw[1:] if raw.startswith("\ufeff") else raw
+    normalized_raw = cleaned_raw.replace("\r\n", "\n").replace("\r", "\n")
+
     event_name = ""
+    last_event_id: str | None = None
     data_lines: list[str] = []
-    for line in raw.replace("\r\n", "\n").split("\n"):
-        if line.startswith("event:"):
-            event_name = line[6:].strip()
-        elif line.startswith("data:"):
-            data_lines.append(line[5:].lstrip())
+
+    for line in normalized_raw.split("\n"):
+        if not line or line.startswith(":"):
+            continue
+        field, sep, value = line.partition(":")
+        if not sep:
+            value = ""
+        elif value.startswith(" "):
+            # WHATWG §9.2.6：仅剥离冒号后的单个 U+0020 空格，双空格必须保留以暴露非法 event 名
+            value = value[1:]
+        if field == "event":
+            event_name = value
+        elif field == "data":
+            data_lines.append(value)
+        elif field == "id" and "\x00" not in value:
+            last_event_id = value
 
     if event_name not in ALLOWED_EVENTS:
         raise ProtocolValidationError("UNKNOWN_EVENT_TYPE", f"未登记的 SSE 事件类型: {event_name!r}")
@@ -478,18 +556,27 @@ def parse_sse_frame(raw: str) -> SseEventFrame:
     if not data_lines:
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "SSE 帧缺少 data 负载")
 
-    raw_json = "\n".join(data_lines).strip()
+    raw_json = "\n".join(data_lines)
     try:
-        parsed = json.loads(raw_json)
+        parsed = json.loads(raw_json, parse_constant=_reject_json_constant)
     except json.JSONDecodeError as exc:
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE data 非合法 JSON: {exc}") from exc
 
     if not isinstance(parsed, dict):
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "SSE data 负载必须为 JSON 对象")
 
+    # 拦截 1e999 等在 json.loads 中不触发 parse_constant 却溢出为 inf 的数值
+    _assert_json_finite(parsed)
+
     seq_val = parsed.get("seq")
     if isinstance(seq_val, bool) or not isinstance(seq_val, int) or seq_val < 1:
         raise ProtocolValidationError("MISSING_SEQ", "SSE 负载缺少正整数 seq 字段")
+
+    if last_event_id is not None and last_event_id != str(seq_val):
+        raise ProtocolValidationError(
+            "INVALID_JSON_PAYLOAD",
+            f"SSE id 字段 ({last_event_id!r}) 与 payload.seq ({seq_val}) 不一致",
+        )
 
     model_cls = _PAYLOAD_MODELS[event_name]
     _reject_wire_snake_case(parsed, model_cls, event_name)
@@ -513,13 +600,15 @@ def format_sse_frame(event_name: str, payload: Mapping[str, Any] | BaseModel) ->
 
     model_cls = _PAYLOAD_MODELS[event_name]
     if isinstance(payload, BaseModel):
-        raw_dict = payload.model_dump(by_alias=True, exclude_none=True)
+        raw_dict = payload.model_dump(mode="python", by_alias=True, exclude_none=True)
     elif isinstance(payload, Mapping):
         raw_dict = dict(payload)
-        _reject_conflicting_aliases(raw_dict, model_cls, event_name)
-        _validate_wire_nested_camel(event_name, raw_dict, conflict_only=True)
+        _reject_wire_snake_case(raw_dict, model_cls, event_name)
+        _validate_wire_nested_camel(event_name, raw_dict)
     else:
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "payload 必须为 Mapping 或 BaseModel")
+
+    _assert_json_finite(raw_dict)
 
     seq_val = raw_dict.get("seq")
     if isinstance(seq_val, bool) or not isinstance(seq_val, int) or seq_val < 1:
@@ -530,5 +619,5 @@ def format_sse_frame(event_name: str, payload: Mapping[str, Any] | BaseModel) ->
         validated = model_cls.model_validate(raw_dict)
     except ValidationError as exc:
         raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"SSE 负载校验失败: {exc}") from exc
-    dumped = validated.model_dump(by_alias=True, exclude_none=True)
-    return f"id: {seq_val}\nevent: {event_name}\ndata: {json.dumps(dumped, ensure_ascii=False, default=str)}\n\n"
+    dumped = validated.model_dump(mode="python", by_alias=True, exclude_none=True)
+    return f"id: {seq_val}\nevent: {event_name}\ndata: {_dumps_wire_json(dumped)}\n\n"

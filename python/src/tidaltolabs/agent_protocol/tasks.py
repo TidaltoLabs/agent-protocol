@@ -3,45 +3,51 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, BeforeValidator, Field, StrictBool, StrictInt
+from pydantic import BaseModel, BeforeValidator, Field, StrictBool, StrictInt, ValidationError
 
-from tidaltolabs.agent_protocol.messages import PersistedProtocolModel, ProtocolModel
+from tidaltolabs.agent_protocol._schema import load_protocol_schema
+from tidaltolabs.agent_protocol.errors import ProtocolValidationError
+from tidaltolabs.agent_protocol.messages import IsoDateTime, PersistedProtocolModel, ProtocolModel
 
-_VALID_TASK_STATUSES: frozenset[str] = frozenset({
-    "queued",
-    "running",
-    "succeeded",
-    "failed",
-    "cancelled",
-    "interrupted",
-    "expired",
-})
-_VALID_GUARD_SOURCES: frozenset[str] = frozenset({
-    "rule",
-    "decision_model",
-    "llm_fallback",
-    "fail_open",
-})
+_DEFS: dict[str, Any] = load_protocol_schema()["$defs"]
+
+TASK_STATUSES: tuple[str, ...] = tuple(cast(list[str], _DEFS["TaskStatus"]["enum"]))
+TERMINAL_TASK_STATUSES: frozenset[str] = frozenset(cast(list[str], _DEFS["TerminalTaskStatus"]["enum"]))
+GUARD_SOURCES: tuple[str, ...] = tuple(cast(list[str], _DEFS["GuardSource"]["enum"]))
+
+_VALID_TASK_STATUSES: frozenset[str] = frozenset(TASK_STATUSES)
+_VALID_GUARD_SOURCES: frozenset[str] = frozenset(GUARD_SOURCES)
 
 
 def normalize_task_status(value: Any) -> str:
-    """将 TaskStatus 输入归一化为标准小写枚举，非法值抛出 ValueError（与 TS 端同源）。"""
-    raw = str(value).strip().lower()
+    """将 TaskStatus 输入归一化为标准小写枚举，非法值抛出 ProtocolValidationError（与 TS 端同源）。
+
+    参数:
+        value: 原始任务状态输入。
+
+    返回:
+        归一化后的标准小写任务状态字符串。
+
+    异常:
+        ProtocolValidationError: 错误码为 `INVALID_JSON_PAYLOAD`（继承 `ValueError`）。
+    """
+    if not isinstance(value, str):
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"非法 TaskStatus: {value!r}")
+    raw = value.strip().lower()
     if raw not in _VALID_TASK_STATUSES:
-        raise ValueError(f"非法 TaskStatus: {value!r}")
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"非法 TaskStatus: {value!r}")
     return raw
 
 
 def normalize_guard_source(
     value: Any,
 ) -> Literal["rule", "decision_model", "llm_fallback", "fail_open"] | None:
-    """校验并归一化标准 `GuardSource`，空值或未知值返回 None（与 TS 端严格对齐）。"""
-    if value is None:
+    """校验并归一化标准 `GuardSource`，非字符串、空值或未知值返回 None（与 TS 端严格对齐）。"""
+    if not isinstance(value, str):
         return None
-    raw = str(value).strip().lower()
+    raw = value.strip().lower()
     if not raw or raw not in _VALID_GUARD_SOURCES:
         return None
     return raw  # type: ignore[return-value]
@@ -64,7 +70,6 @@ GuardSource = Annotated[
     Literal["rule", "decision_model", "llm_fallback", "fail_open"],
     BeforeValidator(_validate_guard_source),
 ]
-_TERMINAL_TASK_STATUSES: frozenset[str] = frozenset({"succeeded", "failed", "cancelled", "interrupted", "expired"})
 
 
 class TurnUsage(ProtocolModel):
@@ -74,7 +79,7 @@ class TurnUsage(ProtocolModel):
     completion_tokens: int = 0
     total_tokens: int = 0
     cached_tokens: int = 0
-    cache_hit_pct: float | None = None
+    cache_hit_pct: float | None = Field(default=None, allow_inf_nan=False)
 
 
 class ArtifactRef(PersistedProtocolModel):
@@ -85,7 +90,7 @@ class ArtifactRef(PersistedProtocolModel):
     mime_type: str
     size_bytes: StrictInt = Field(ge=0)
     storage_key: str
-    expires_at: datetime | None = None
+    expires_at: IsoDateTime | None = None
     download_url: str | None = None
 
 
@@ -104,8 +109,8 @@ class AsyncTaskRecord(PersistedProtocolModel):
     artifact: ArtifactRef | None = None
     summary_payload: dict[str, Any] = Field(default_factory=dict)
     error_message: str | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
+    created_at: IsoDateTime | None = None
+    updated_at: IsoDateTime | None = None
 
 
 class HitlOption(PersistedProtocolModel):
@@ -184,22 +189,68 @@ def _pick_non_empty_str(patch_val: Any, prev_val: Any, default: Any = None) -> A
     return prev_val if prev_val is not None else default
 
 
+def _fill_if_empty_str(patch_val: Any, prev_val: Any, default: Any = None) -> Any:
+    """同终态重放专用的防覆写辅助：已有非空历史值则冻结，为空时允许补填。"""
+    if prev_val is not None and prev_val != "":
+        return prev_val
+    if patch_val is not _MISSING and patch_val is not None:
+        if isinstance(patch_val, str):
+            if patch_val != "":
+                return patch_val
+        else:
+            return patch_val
+    return prev_val if prev_val is not None else default
+
+
+def _validate_progress_pct(raw_pct: Any) -> int:
+    """校验 progressPct 为 0~100 之间的严格整数，非法时抛 ProtocolValidationError。"""
+    if isinstance(raw_pct, bool) or not isinstance(raw_pct, int) or raw_pct < 0 or raw_pct > 100:
+        raise ProtocolValidationError(
+            "INVALID_JSON_PAYLOAD",
+            f"progressPct 必须为 0~100 之间的整数，收到: {raw_pct!r}",
+        )
+    return raw_pct
+
+
 def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | BaseModel) -> AsyncTaskRecord:
-    """增量合并异步任务状态帧，保留非空历史字段并拦截终态后迟到的状态/元数据回退。"""
-    raw = patch.model_dump(by_alias=True, exclude_none=True) if isinstance(patch, BaseModel) else dict(patch)
+    """增量合并异步任务状态帧，实施终态异态冻结与同终态防倒退保护。
+
+    参数:
+        prev: 先前的异步任务账本记录，首次创建时传入 `None`。
+        patch: 新到达的增量补丁字典或 Pydantic 模型。
+
+    返回:
+        合并并校验通过的新 `AsyncTaskRecord` 实例。
+
+    异常:
+        ProtocolValidationError: 缺少 `taskUid`、非法 `status`/`progressPct` 或模型校验失败时抛出。
+    """
+    raw = (
+        patch.model_dump(mode="python", by_alias=True, exclude_none=True)
+        if isinstance(patch, BaseModel)
+        else dict(patch)
+    )
     raw_task_uid = _pick_patch_key(raw, "taskUid", "task_uid")
-    task_uid = str(_pick_non_empty_str(raw_task_uid, prev.task_uid if prev else "", ""))
-    if not task_uid:
-        raise ValueError("merge_task_record 需要非空 task_uid / taskUid")
+    if raw_task_uid is not _MISSING and raw_task_uid is not None and not isinstance(raw_task_uid, str):
+        raise ProtocolValidationError(
+            "INVALID_JSON_PAYLOAD",
+            f"merge_task_record 的 taskUid 必须为字符串，收到: {type(raw_task_uid).__name__}",
+        )
+    task_uid = _pick_non_empty_str(raw_task_uid, prev.task_uid if prev else "", "")
+    if not isinstance(task_uid, str) or not task_uid:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", "merge_task_record 需要非空 task_uid / taskUid")
 
     raw_status = raw.get("status")
     incoming_status = (
         normalize_task_status(raw_status) if raw_status is not None else (prev.status if prev else "queued")
     )
-    # 终态单调保护：已进入终态后，任何异态（无论是迟到活跃态还是并发冲突终态）一律冻结保留原终态及元数据
-    late_active_ignored = (
-        prev is not None and prev.status in _TERMINAL_TASK_STATUSES and incoming_status != prev.status
-    )
+
+    is_prev_terminal = prev is not None and prev.status in TERMINAL_TASK_STATUSES
+    # 异态终态单调保护：已进入终态后，任何异态一律冻结保留原终态及全部元数据
+    late_active_ignored = prev is not None and is_prev_terminal and incoming_status != prev.status
+    # 同终态重放防倒退保护：允许补填空缺字段与缺键，但禁止回退进度与覆写已定稿值
+    same_terminal_replay = prev is not None and is_prev_terminal and incoming_status == prev.status
+
     if late_active_ignored:
         assert prev is not None
         final_status: Any = prev.status
@@ -207,22 +258,37 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
         final_status = incoming_status
 
     raw_pct = _pick_patch_key(raw, "progressPct", "progress_pct")
-    pct: Any = None if (late_active_ignored or raw_pct is _MISSING) else raw_pct
-    if pct is None:
-        if final_status == "succeeded":
-            pct = 100
-        elif prev is not None:
-            pct = prev.progress_pct
+    if late_active_ignored:
+        assert prev is not None
+        pct = 100 if final_status == "succeeded" else prev.progress_pct
+    elif same_terminal_replay:
+        assert prev is not None
+        if raw_pct is not _MISSING and raw_pct is not None:
+            valid_pct = _validate_progress_pct(raw_pct)
+            pct = 100 if final_status == "succeeded" else max(prev.progress_pct, valid_pct)
         else:
-            pct = 0
-    elif isinstance(pct, bool) or not isinstance(pct, int) or pct < 0 or pct > 100:
-        raise ValueError(f"progressPct 必须为 0~100 之间的整数，收到: {pct!r}")
+            pct = 100 if final_status == "succeeded" else prev.progress_pct
+    else:
+        if raw_pct is _MISSING or raw_pct is None:
+            if final_status == "succeeded":
+                pct = 100
+            elif prev is not None:
+                pct = prev.progress_pct
+            else:
+                pct = 0
+        else:
+            pct = _validate_progress_pct(raw_pct)
 
     merged_summary: dict[str, Any] = dict(prev.summary_payload) if prev else {}
     if not late_active_ignored:
         raw_summary = _pick_patch_key(raw, "summaryPayload", "summary_payload")
         if isinstance(raw_summary, Mapping):
-            merged_summary.update(raw_summary)
+            if same_terminal_replay:
+                for k, v in raw_summary.items():
+                    if k not in merged_summary:
+                        merged_summary[k] = v
+            else:
+                merged_summary.update(raw_summary)
 
     raw_task_type = _pick_patch_key(raw, "taskType", "task_type")
     raw_title = raw["title"] if "title" in raw else _MISSING
@@ -235,71 +301,76 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
     raw_created_at = _pick_patch_key(raw, "createdAt", "created_at")
     raw_updated_at = _pick_patch_key(raw, "updatedAt", "updated_at")
 
-    merged: dict[str, Any] = {
-        "task_uid": task_uid,
-        "task_type": (
-            (prev.task_type if prev else "async_job")
-            if late_active_ignored
-            else _pick_non_empty_str(raw_task_type, prev.task_type if prev else None, "async_job")
-        ),
-        "title": (
-            (prev.title if prev else task_uid)
-            if late_active_ignored
-            else _pick_non_empty_str(raw_title, prev.title if prev else None, task_uid)
-        ),
-        "status": final_status,
-        "stage": (
-            (prev.stage if prev else None)
-            if late_active_ignored
-            else (raw_stage if raw_stage is not _MISSING and raw_stage is not None else (prev.stage if prev else None))
-        ),
-        "progress_pct": pct,
-        "conversation_uid": (
-            (prev.conversation_uid if prev else None)
-            if late_active_ignored
-            else _pick_non_empty_str(raw_conv_uid, prev.conversation_uid if prev else None, None)
-        ),
-        "owner_id": (
-            (prev.owner_id if prev else None)
-            if late_active_ignored
-            else _pick_non_empty_str(raw_owner_id, prev.owner_id if prev else None, None)
-        ),
-        "worker_id": (
-            (prev.worker_id if prev else None)
-            if late_active_ignored
-            else _pick_non_empty_str(raw_worker_id, prev.worker_id if prev else None, None)
-        ),
-        "artifact": (
-            (prev.artifact if prev else None)
-            if late_active_ignored
-            else (
+    if late_active_ignored:
+        assert prev is not None
+        merged: dict[str, Any] = {
+            "task_uid": task_uid,
+            "task_type": prev.task_type,
+            "title": prev.title,
+            "status": final_status,
+            "stage": prev.stage,
+            "progress_pct": pct,
+            "conversation_uid": prev.conversation_uid,
+            "owner_id": prev.owner_id,
+            "worker_id": prev.worker_id,
+            "artifact": prev.artifact,
+            "summary_payload": merged_summary,
+            "error_message": prev.error_message,
+            "created_at": prev.created_at,
+            "updated_at": prev.updated_at,
+        }
+    elif same_terminal_replay:
+        assert prev is not None
+        merged = {
+            "task_uid": task_uid,
+            "task_type": _fill_if_empty_str(raw_task_type, prev.task_type, "async_job"),
+            "title": _fill_if_empty_str(raw_title, prev.title, task_uid),
+            "status": final_status,
+            "stage": _fill_if_empty_str(raw_stage, prev.stage, None),
+            "progress_pct": pct,
+            "conversation_uid": _fill_if_empty_str(raw_conv_uid, prev.conversation_uid, None),
+            "owner_id": _fill_if_empty_str(raw_owner_id, prev.owner_id, None),
+            "worker_id": _fill_if_empty_str(raw_worker_id, prev.worker_id, None),
+            "artifact": (
+                prev.artifact
+                if prev.artifact is not None
+                else (raw_artifact if raw_artifact is not _MISSING and raw_artifact is not None else None)
+            ),
+            "summary_payload": merged_summary,
+            "error_message": _fill_if_empty_str(raw_err, prev.error_message, None),
+            "created_at": _fill_if_empty_str(raw_created_at, prev.created_at, None),
+            "updated_at": _fill_if_empty_str(raw_updated_at, prev.updated_at, None),
+        }
+    else:
+        merged = {
+            "task_uid": task_uid,
+            "task_type": _pick_non_empty_str(raw_task_type, prev.task_type if prev else None, "async_job"),
+            "title": _pick_non_empty_str(raw_title, prev.title if prev else None, task_uid),
+            "status": final_status,
+            "stage": (
+                raw_stage if raw_stage is not _MISSING and raw_stage is not None else (prev.stage if prev else None)
+            ),
+            "progress_pct": pct,
+            "conversation_uid": _pick_non_empty_str(raw_conv_uid, prev.conversation_uid if prev else None, None),
+            "owner_id": _pick_non_empty_str(raw_owner_id, prev.owner_id if prev else None, None),
+            "worker_id": _pick_non_empty_str(raw_worker_id, prev.worker_id if prev else None, None),
+            "artifact": (
                 raw_artifact
                 if raw_artifact is not _MISSING and raw_artifact is not None
                 else (prev.artifact if prev else None)
-            )
-        ),
-        "summary_payload": merged_summary,
-        "error_message": (
-            (prev.error_message if prev else None)
-            if late_active_ignored
-            else (
-                raw_err
-                if raw_err is not _MISSING and raw_err is not None
-                else (prev.error_message if prev else None)
-            )
-        ),
-        "created_at": (
-            (prev.created_at if prev else None)
-            if late_active_ignored
-            else _pick_non_empty_str(raw_created_at, prev.created_at if prev else None, None)
-        ),
-        "updated_at": (
-            (prev.updated_at if prev else None)
-            if late_active_ignored
-            else _pick_non_empty_str(raw_updated_at, prev.updated_at if prev else None, None)
-        ),
-    }
-    return AsyncTaskRecord.model_validate(merged)
+            ),
+            "summary_payload": merged_summary,
+            "error_message": (
+                raw_err if raw_err is not _MISSING and raw_err is not None else (prev.error_message if prev else None)
+            ),
+            "created_at": _pick_non_empty_str(raw_created_at, prev.created_at if prev else None, None),
+            "updated_at": _pick_non_empty_str(raw_updated_at, prev.updated_at if prev else None, None),
+        }
+
+    try:
+        return AsyncTaskRecord.model_validate(merged)
+    except ValidationError as exc:
+        raise ProtocolValidationError("INVALID_JSON_PAYLOAD", f"AsyncTaskRecord 校验失败: {exc}") from exc
 
 
 class DecisionTelemetry(ProtocolModel):
