@@ -19,6 +19,7 @@ export {
   type ContextCompactedPayload,
   type CustomArtifactPayload,
   type DonePayload,
+  type DoneUsage,
   type ErrorPayload,
   type EvidenceMetaPayload,
   type EvidenceTablePayload,
@@ -27,7 +28,9 @@ export {
   type PhaseChangedPayload,
   type RunStartedPayload,
   type SseEventFrame,
+  type SseEventFrameFor,
   type SseEventPayload,
+  type SseEventPayloadMap,
   type SseEventType,
   type SsePayloadBase,
   type StepEndPayload,
@@ -63,14 +66,16 @@ export {
   validateTransition,
   type TurnPhase
 } from "./phases.js";
-export type {
-  CustomArtifactRecord,
-  SnapshotStepRecord,
-  SnapshotStepRetryRecord,
-  SnapshotSubagentStepRecord,
-  TransitionRecord,
-  TurnSnapshot,
-  TurnSnapshotStatus
+export {
+  citationSignature,
+  mergeCitations,
+  type CustomArtifactRecord,
+  type SnapshotStepRecord,
+  type SnapshotStepRetryRecord,
+  type SnapshotSubagentStepRecord,
+  type TransitionRecord,
+  type TurnSnapshot,
+  type TurnSnapshotStatus
 } from "./snapshot.js";
 export {
   GUARD_SOURCES,

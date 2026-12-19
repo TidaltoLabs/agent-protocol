@@ -2,44 +2,46 @@
 export type MessageRole = "system" | "user" | "assistant" | "tool";
 
 export interface TextBlock {
-  type: "text";
-  text: string;
+  readonly type: "text";
+  readonly text: string;
 }
 
 export interface ThinkingBlock {
-  type: "thinking";
-  thinking: string;
-  signature?: string | null;
+  readonly type: "thinking";
+  readonly thinking: string;
+  readonly signature?: string | null;
 }
 
 export interface ToolCallBlock {
-  type: "tool_call";
-  callId: string;
-  name: string;
-  arguments: Record<string, unknown>;
+  readonly type: "tool_call";
+  readonly callId: string;
+  readonly name: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+  /** 可选思考/推理签名透传（如 Gemini thoughtSignature） */
+  readonly signature?: string | null;
 }
 
 export interface ToolResultBlock {
-  type: "tool_result";
-  callId: string;
-  name: string;
-  content: string;
-  isError: boolean;
+  readonly type: "tool_result";
+  readonly callId: string;
+  readonly name: string;
+  readonly content: string;
+  readonly isError: boolean;
 }
 
 export interface ImageBlock {
-  type: "image";
-  url?: string | null;
-  base64?: string | null;
-  mimeType: string;
+  readonly type: "image";
+  readonly url?: string | null;
+  readonly base64?: string | null;
+  readonly mimeType: string;
 }
 
 export interface ArtifactRefBlock {
-  type: "artifact_ref";
-  taskUid: string;
-  taskType: string;
-  title: string;
-  status: string;
+  readonly type: "artifact_ref";
+  readonly taskUid: string;
+  readonly taskType: string;
+  readonly title: string;
+  readonly status: string;
 }
 
 export type ContentBlock =
@@ -52,9 +54,9 @@ export type ContentBlock =
 
 /** 跨模型、跨轮次统一消息载体 */
 export interface CanonicalMessage {
-  id?: string | null;
-  role: MessageRole;
-  blocks: ContentBlock[];
-  createdAt?: string | null;
-  metadata?: Record<string, unknown>;
+  readonly id?: string | null;
+  readonly role: MessageRole;
+  readonly blocks: readonly ContentBlock[];
+  readonly createdAt?: string | null;
+  readonly metadata?: Readonly<Record<string, unknown>>;
 }

@@ -214,7 +214,21 @@
           "default": []
         },
         "allowCustom": { "type": "boolean", "default": false },
-        "description": { "type": ["string", "null"], "default": null }
+        "description": { "type": ["string", "null"], "default": null },
+        "metadata": { "type": "object", "default": {} }
+      }
+    },
+    "DoneUsage": {
+      "type": "object",
+      "additionalProperties": true,
+      "x-extraPolicy": "allow",
+      "properties": {
+        "promptTokens": { "type": "integer", "minimum": 0 },
+        "completionTokens": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "cachedTokens": { "type": "integer", "minimum": 0 },
+        "reasoningTokens": { "type": "integer", "minimum": 0 },
+        "cacheHitPct": { "type": ["number", "null"], "minimum": 0 }
       }
     },
     "ArtifactRef": {
@@ -262,7 +276,8 @@
           "delta": { "type": "string" },
           "stepId": { "type": ["string", "null"], "default": null },
           "elapsedMs": { "type": ["integer", "null"], "minimum": 0, "default": null },
-          "done": { "type": "boolean", "default": false }
+          "done": { "type": "boolean", "default": false },
+          "signature": { "type": ["string", "null"], "default": null }
         }
       },
       "content_delta": {
@@ -544,7 +559,7 @@
           "seq": { "type": "integer", "minimum": 1 },
           "finishReason": { "$ref": "#/$defs/FinishReason" },
           "reasonDetail": { "type": ["string", "null"], "default": null },
-          "usage": { "type": "object", "default": {} },
+          "usage": { "$ref": "#/$defs/DoneUsage", "default": {} },
           "telemetry": { "type": ["object", "null"], "default": null },
           "totalMs": { "type": ["integer", "null"], "minimum": 0, "default": null },
           "totalSteps": { "type": ["integer", "null"], "minimum": 0, "default": null },

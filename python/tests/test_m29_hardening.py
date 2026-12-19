@@ -305,11 +305,13 @@ def test_accumulator_hardening_and_placeholders_no_noop_strip() -> None:
     )
     assert len(acc.to_snapshot().steps[0].subagent_steps) == 2
 
-    # 重复 step_start 清空 retries 与 subagent_steps
+    # 重复 step_start 与 TS 端统一：保留既有 retries 与 subagent_steps
     acc.apply(build_sse_frame(8, "step_start", {"stepId": "s1", "toolName": "sql", "title": "重来"}))
     step_reset = acc.to_snapshot().steps[0]
-    assert step_reset.retries == []
-    assert step_reset.subagent_steps == []
+    assert len(step_reset.retries) == 1
+    assert len(step_reset.subagent_steps) == 2
+    assert step_reset.status == "running"
+    assert step_reset.latency_ms == 0
 
     # citations JSON 签名去重增量合并
     acc.apply(

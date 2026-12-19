@@ -27,8 +27,8 @@ export type HitlFieldType =
   | "boolean"
   | "date";
 
-const VALID_TASK_STATUSES: ReadonlySet<string> = new Set(TASK_STATUSES);
-const VALID_GUARD_SOURCES: ReadonlySet<string> = new Set(GUARD_SOURCES);
+const TASK_STATUS_MAP: ReadonlyMap<string, TaskStatus> = new Map(TASK_STATUSES.map((s) => [s, s]));
+const GUARD_SOURCE_MAP: ReadonlyMap<string, GuardSource> = new Map(GUARD_SOURCES.map((s) => [s, s]));
 
 /**
  * 校验并归一化标准 `GuardSource`，空值或非法值返回 null（与 Python 端严格对齐）。
@@ -41,10 +41,7 @@ export function normalizeGuardSource(raw: unknown): GuardSource | null {
     return null;
   }
   const clean = raw.trim().toLowerCase();
-  if (!clean || !VALID_GUARD_SOURCES.has(clean)) {
-    return null;
-  }
-  return clean as GuardSource;
+  return GUARD_SOURCE_MAP.get(clean) ?? null;
 }
 
 /**
@@ -58,90 +55,94 @@ export function normalizeTaskStatus(raw: unknown): TaskStatus {
     throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 TaskStatus: ${String(raw)}`);
   }
   const clean = raw.trim().toLowerCase();
-  if (!VALID_TASK_STATUSES.has(clean)) {
+  const matched = TASK_STATUS_MAP.get(clean);
+  if (!matched) {
     throw new ProtocolValidationError("INVALID_JSON_PAYLOAD", `非法 TaskStatus: ${raw}`);
   }
-  return clean as TaskStatus;
+  return matched;
 }
 
 export interface TurnUsage {
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-  cachedTokens: number;
-  cacheHitPct?: number | null;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  readonly cachedTokens: number;
+  readonly reasoningTokens?: number;
+  readonly cacheHitPct?: number | null;
 }
 
 export interface ArtifactRef {
-  artifactUid: string;
-  filename: string;
-  mimeType: string;
-  sizeBytes: number;
-  storageKey: string;
-  expiresAt?: string | null;
-  downloadUrl?: string | null;
+  readonly artifactUid: string;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly storageKey: string;
+  readonly expiresAt?: string | null;
+  readonly downloadUrl?: string | null;
 }
 
 export interface AsyncTaskRecord {
-  taskUid: string;
-  taskType: string;
-  title: string;
-  status: TaskStatus;
-  stage?: string | null;
-  progressPct: number;
-  conversationUid?: string | null;
-  ownerId?: string | null;
-  workerId?: string | null;
-  artifact?: ArtifactRef | null;
-  summaryPayload?: Record<string, unknown>;
-  errorMessage?: string | null;
-  createdAt?: string | null;
-  updatedAt?: string | null;
+  readonly taskUid: string;
+  readonly taskType: string;
+  readonly title: string;
+  readonly status: TaskStatus;
+  readonly stage?: string | null;
+  readonly progressPct: number;
+  readonly conversationUid?: string | null;
+  readonly ownerId?: string | null;
+  readonly workerId?: string | null;
+  readonly artifact?: ArtifactRef | null;
+  readonly summaryPayload?: Readonly<Record<string, unknown>>;
+  readonly errorMessage?: string | null;
+  readonly createdAt?: string | null;
+  readonly updatedAt?: string | null;
 }
 
 export interface HitlOption {
-  id: string;
-  label: string;
-  description?: string | null;
-  metadata?: Record<string, unknown>;
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string | null;
+  readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
 export interface HitlFormField {
-  name: string;
-  label: string;
-  fieldType: HitlFieldType;
-  required?: boolean;
-  placeholder?: string | null;
-  defaultValue?: unknown;
-  options?: HitlOption[];
-  allowCustom?: boolean;
-  description?: string | null;
+  readonly name: string;
+  readonly label: string;
+  readonly fieldType: HitlFieldType;
+  readonly required?: boolean;
+  readonly placeholder?: string | null;
+  readonly defaultValue?: unknown;
+  readonly options?: readonly HitlOption[];
+  readonly allowCustom?: boolean;
+  readonly description?: string | null;
+  /** UI 扩展元数据（如 textarea 的 rows 等），往返完整保留 */
+  readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
 export interface HitlRequestPayload {
-  requestId: string;
-  kind: HitlKind;
-  prompt: string;
-  entityType?: string | null;
-  options: HitlOption[];
-  multiSelect?: boolean;
-  fields?: HitlFormField[];
-  initialValues?: Record<string, unknown>;
-  submitLabel?: string | null;
-  allowCustomInput?: boolean;
-  customInputLabel?: string | null;
-  customInputPlaceholder?: string | null;
-  metadata?: Record<string, unknown>;
+  readonly requestId: string;
+  readonly kind: HitlKind;
+  readonly prompt: string;
+  readonly entityType?: string | null;
+  readonly options: readonly HitlOption[];
+  readonly multiSelect?: boolean;
+  readonly fields?: readonly HitlFormField[];
+  readonly initialValues?: Readonly<Record<string, unknown>>;
+  readonly submitLabel?: string | null;
+  readonly allowCustomInput?: boolean;
+  readonly customInputLabel?: string | null;
+  readonly customInputPlaceholder?: string | null;
+  readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
 export interface HitlResolution {
-  requestId: string;
-  selectedOptionId?: string | null;
-  selectedOptionIds?: string[];
-  approved?: boolean | null;
-  action?: HitlAction | null;
-  customInput?: string | null;
-  payload?: Record<string, unknown>;
+  readonly requestId: string;
+  readonly selectedOptionId?: string | null;
+  readonly selectedOptionIds?: readonly string[];
+  readonly approved?: boolean | null;
+  readonly action?: HitlAction | null;
+  readonly customInput?: string | null;
+  readonly payload?: Readonly<Record<string, unknown>>;
 }
 
 function defineSafeProp(target: Record<string, unknown>, key: string, value: unknown): void {
@@ -333,16 +334,16 @@ export function mergeTaskRecord(
 }
 
 export interface DecisionTelemetry {
-  system1Ready: boolean;
-  guardVerdict?: string | null;
-  guardSource: GuardSource;
-  guardLatencyMs: number;
-  modelSlot?: string | null;
-  providerId?: string | null;
-  llmCalls?: number;
-  fastLaneRoute?: string | null;
-  subagentRoutingMode?: string | null;
-  routedPacks: string[];
-  compactedLayers: string[];
-  breakerTrippedScopes: string[];
+  readonly system1Ready: boolean;
+  readonly guardVerdict?: string | null;
+  readonly guardSource: GuardSource;
+  readonly guardLatencyMs: number;
+  readonly modelSlot?: string | null;
+  readonly providerId?: string | null;
+  readonly llmCalls?: number;
+  readonly fastLaneRoute?: string | null;
+  readonly subagentRoutingMode?: string | null;
+  readonly routedPacks: readonly string[];
+  readonly compactedLayers: readonly string[];
+  readonly breakerTrippedScopes: readonly string[];
 }

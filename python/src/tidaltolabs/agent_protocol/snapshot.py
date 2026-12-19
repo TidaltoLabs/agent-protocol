@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from typing import Any, Literal
-
-from pydantic import Field
 
 from tidaltolabs.agent_protocol.errors import InvalidTransitionError
 from tidaltolabs.agent_protocol.events import (
@@ -30,9 +27,7 @@ from tidaltolabs.agent_protocol.events import (
     StepStartPayload,
     SubagentStepPayload,
     ThinkingDeltaPayload,
-    _json_default,
 )
-from tidaltolabs.agent_protocol.messages import PersistedProtocolModel
 from tidaltolabs.agent_protocol.phases import (
     TERMINAL_TURN_PHASES,
     TurnPhase,
@@ -41,6 +36,18 @@ from tidaltolabs.agent_protocol.phases import (
 from tidaltolabs.agent_protocol.placeholders import (
     strip_dangling_artifact_placeholders,
     strip_dangling_chart_placeholders,
+)
+from tidaltolabs.agent_protocol.snapshot_models import (
+    CustomArtifactRecord,
+    SnapshotStepRecord,
+    SnapshotStepRetryRecord,
+    SnapshotSubagentStepRecord,
+    TransitionRecord,
+    TurnSnapshot,
+    TurnSnapshotStatus,
+    _align_status_with_terminal_phase,
+    _citation_signature,
+    _merge_custom_artifact,
 )
 from tidaltolabs.agent_protocol.tasks import (
     AsyncTaskRecord,
@@ -60,190 +67,6 @@ __all__ = [
     "TurnSnapshotStatus",
 ]
 
-TurnSnapshotStatus = Literal[
-    "idle",
-    "streaming",
-    "awaiting_hitl",
-    "completed",
-    "cancelled",
-    "refused",
-    "error",
-]
-
-
-class TransitionRecord(PersistedProtocolModel):
-    """水平触发状态机跃迁标准记录（供 TurnSnapshot、审计与评测追踪通用）。"""
-
-    from_phase: TurnPhase
-    to_phase: TurnPhase
-    step: int = Field(default=0, ge=0)
-    reason: str = ""
-    timestamp_ms: int | None = Field(default=None, ge=0)
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class SnapshotSubagentStepRecord(PersistedProtocolModel):
-    """快照内嵌的子代理执行步骤记录（支持 Depth=0/1 同构展示字段）。"""
-
-    step_id: str
-    subagent_id: str
-    subagent_title: str
-    title: str
-    status: Literal["running", "ok", "error", "cached", "blocked", "warn"]
-    step_index: int | None = Field(default=None, ge=0)
-    phase: str | None = None
-    category: str | None = None
-    summary: str | None = None
-    tool_name: str | None = None
-    latency_ms: int | None = Field(default=None, ge=0)
-    ok: bool | None = None
-    error_code: str | None = None
-    args_summary: dict[str, Any] | None = None
-    result_summary: dict[str, Any] | None = None
-
-
-class SnapshotStepRetryRecord(PersistedProtocolModel):
-    """快照内嵌的工具或护栏自愈重试记录。"""
-
-    attempt: int = Field(ge=1)
-    max_attempts: int = Field(ge=1)
-    reason_code: str
-    reason_text: str = ""
-    fix_hint: str = ""
-
-
-class SnapshotStepRecord(PersistedProtocolModel):
-    """快照内嵌的主循环步骤卡片记录。"""
-
-    step_id: str
-    tool_name: str
-    title: str
-    stage: str | None = None
-    step_index: int | None = None
-    phase: str | None = None
-    category: str | None = None
-    tool_call_id: str | None = None
-    parent_step_id: str | None = None
-    subagent_id: str | None = None
-    subagent_title: str | None = None
-    status: Literal["running", "ok", "error", "cached", "blocked", "warn"] = "ok"
-    latency_ms: int = 0
-    ok: bool | None = None
-    summary: str | None = None
-    error_code: str | None = None
-    args_summary: dict[str, Any] | None = None
-    result_summary: dict[str, Any] | None = None
-    masked: bool = False
-    hidden: bool = False
-    is_meta: bool = False
-    retries: list[SnapshotStepRetryRecord] = Field(default_factory=list)
-    subagent_steps: list[SnapshotSubagentStepRecord] = Field(default_factory=list)
-
-
-class CustomArtifactRecord(PersistedProtocolModel):
-    """持久化或流式汇总后的开放自定义交付物记录。"""
-
-    artifact_id: str
-    artifact_type: str
-    title: str = ""
-    data: dict[str, Any] = Field(default_factory=dict)
-    schema_version: str | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class TurnSnapshot(PersistedProtocolModel):
-    """流式态与历史回放态 100% 同构的单轮对话完整快照。"""
-
-    run_id: str = ""
-    conversation_uid: str = ""
-    mode: str = "default"
-    status: TurnSnapshotStatus = "completed"
-    finish_reason: str | None = None
-    reason_detail: str | None = None
-    thinking_text: str = ""
-    thinking_elapsed_ms: int = 0
-    content: str = ""
-    clean_content: str = ""
-    steps: list[SnapshotStepRecord] = Field(default_factory=list)
-    charts: list[dict[str, Any]] = Field(default_factory=list)
-    custom_artifacts: list[CustomArtifactRecord] = Field(default_factory=list)
-    evidence_tables: list[dict[str, Any]] = Field(default_factory=list)
-    citations: list[dict[str, Any]] = Field(default_factory=list)
-    evidence_meta: dict[str, Any] = Field(default_factory=dict)
-    context_compacted: dict[str, Any] | None = None
-    pending_hitl: HitlRequestPayload | None = None
-    tasks: list[AsyncTaskRecord] = Field(default_factory=list)
-    usage: dict[str, Any] = Field(default_factory=dict)
-    telemetry: dict[str, Any] | None = None
-    total_ms: int | None = None
-    total_steps: int | None = None
-    error: dict[str, Any] | None = None
-    phase: TurnPhase | None = None
-    transitions: list[TransitionRecord] = Field(default_factory=list)
-
-
-def _merge_custom_artifact(
-    existing: CustomArtifactRecord | None,
-    payload: CustomArtifactPayload,
-) -> CustomArtifactRecord:
-    """按 replace / merge / append 三种语义增量归约自定义交付物。"""
-    incoming_data = dict(payload.data)
-    if existing is None or payload.mode == "replace":
-        return CustomArtifactRecord(
-            artifact_id=payload.artifact_id,
-            artifact_type=payload.artifact_type,
-            title=payload.title or (existing.title if existing else ""),
-            data=incoming_data,
-            schema_version=payload.schema_version if payload.schema_version is not None else (
-                existing.schema_version if existing else None
-            ),
-            metadata={**(existing.metadata if existing else {}), **payload.metadata},
-        )
-
-    next_data = dict(existing.data)
-    if payload.mode == "merge":
-        next_data.update(incoming_data)
-    elif payload.mode == "append":
-        old_items = next_data.get("items")
-        new_items = incoming_data.get("items")
-        if isinstance(old_items, list) and isinstance(new_items, list):
-            next_data["items"] = [*old_items, *new_items]
-        for k, v in incoming_data.items():
-            if k == "items" and isinstance(old_items, list) and isinstance(new_items, list):
-                continue
-            if k in next_data and isinstance(next_data[k], str) and isinstance(v, str):
-                next_data[k] = next_data[k] + v
-            elif k in next_data and isinstance(next_data[k], list) and isinstance(v, list):
-                next_data[k] = [*next_data[k], *v]
-            else:
-                next_data[k] = v
-
-    return CustomArtifactRecord(
-        artifact_id=payload.artifact_id,
-        artifact_type=payload.artifact_type or existing.artifact_type,
-        title=payload.title or existing.title,
-        data=next_data,
-        schema_version=payload.schema_version if payload.schema_version is not None else existing.schema_version,
-        metadata={**existing.metadata, **payload.metadata},
-    )
-
-
-def _align_status_with_terminal_phase(
-    phase: TurnPhase,
-    current_status: TurnSnapshotStatus,
-    finish_reason: str | None = None,
-) -> TurnSnapshotStatus:
-    """将快照 status 与既定终态 phase 严格对齐，避免出现 status='completed'/phase='failed' 分裂快照。"""
-    if phase == "failed":
-        return "error"
-    if phase == "cancelled":
-        return "cancelled"
-    if phase == "parked_hitl":
-        return "awaiting_hitl"
-    if finish_reason == "refused" or current_status == "refused":
-        return "refused"
-    return "completed"
-
 
 class TurnFrameAccumulator:
     """服务端 SSE v1 帧有状态归约器，与前端 `reduceTurnFrame` 对称产出 `TurnSnapshot`。
@@ -251,6 +74,12 @@ class TurnFrameAccumulator:
     参数说明：
     - `strict_transitions`: 为 `True` 时遇到非法阶段跃迁或不连续 `from_phase` 立即抛出
       `InvalidTransitionError`；为 `False`（默认）时静默忽略以保障宽松历史回放。
+
+    归约策略（跨端统一契约）：
+    - `done(finishReason="circuit_breaker")` 统一收敛为 `phase="failed"`、`status="error"`，
+      并将残余 `running` 步骤标为 `"error"`。
+    - `step_start` 重复帧保留既有的 `retries`、`subagent_steps` 以及本次未提供的关系标识字段。
+    - `evidence_meta.citations` 按规范化 JSON 键名排序签名去重追加，保持首次出现顺序。
 
     `extra` 聚合策略：
     - 各事件负载通过 `extra="allow"` 保留未知扩展字段以便前向兼容传输，但 `TurnFrameAccumulator`
@@ -390,43 +219,13 @@ class TurnFrameAccumulator:
                 self._phase = "ingress"
                 self._transitions = []
         elif isinstance(p, PhaseChangedPayload):
-            if not p.is_subagent:
-                # 终态单调保护：已进入终态时同时忽略阶段覆写与迟到跃迁追加，确保 transitions[-1] 与 phase 一致
-                if self._phase in TERMINAL_TURN_PHASES:
-                    return
-                if not is_allowed_transition(p.from_phase, p.to_phase):
-                    if self._strict_transitions:
-                        raise InvalidTransitionError(p.from_phase, p.to_phase)
-                    return
-                if self._phase is not None and p.from_phase != self._phase:
-                    if self._strict_transitions:
-                        raise InvalidTransitionError(
-                            self._phase,
-                            p.to_phase,
-                            f"当前阶段为 {self._phase!r}，收到不连续跃迁来源 {p.from_phase!r}",
-                        )
-                    return
-                self._phase = p.to_phase
-                self._transitions.append(
-                    TransitionRecord(
-                        from_phase=p.from_phase,
-                        to_phase=p.to_phase,
-                        step=p.step,
-                        reason=p.reason,
-                        timestamp_ms=p.timestamp_ms,
-                        metadata=dict(p.metadata),
-                    )
-                )
+            self._apply_phase_changed(p)
         elif isinstance(p, ThinkingDeltaPayload):
-            if self._status == "idle":
-                self._status = "streaming"
             if p.delta:
                 self._thinking_chunks.append(p.delta)
             if p.elapsed_ms is not None:
                 self._thinking_elapsed_ms = p.elapsed_ms
         elif isinstance(p, ContentDeltaPayload):
-            if self._status == "idle":
-                self._status = "streaming"
             self._content_chunks.append(p.delta)
             self._clean_content = None
         elif isinstance(p, ContentResetPayload):
@@ -439,52 +238,7 @@ class TurnFrameAccumulator:
                 "keptMessages": p.kept_messages,
             }
         elif isinstance(p, StepStartPayload):
-            if p.step_id in self._steps:
-                cur = self._steps[p.step_id]
-                self._steps[p.step_id] = cur.model_copy(
-                    update={
-                        "tool_name": p.tool_name,
-                        "title": p.title,
-                        "stage": p.stage,
-                        "step_index": p.step_index,
-                        "phase": p.phase,
-                        "category": p.category,
-                        "tool_call_id": p.tool_call_id,
-                        "parent_step_id": p.parent_step_id,
-                        "subagent_id": p.subagent_id,
-                        "subagent_title": p.subagent_title,
-                        "args_summary": p.args_summary,
-                        "hidden": bool(p.hidden),
-                        "is_meta": bool(p.is_meta),
-                        "status": "running",
-                        "ok": None,
-                        "latency_ms": 0,
-                        "summary": None,
-                        "error_code": None,
-                        "result_summary": None,
-                        "masked": False,
-                        "retries": [],
-                        "subagent_steps": [],
-                    }
-                )
-            else:
-                self._ensure_step(
-                    p.step_id,
-                    tool_name=p.tool_name,
-                    title=p.title,
-                    stage=p.stage,
-                    step_index=p.step_index,
-                    phase=p.phase,
-                    category=p.category,
-                    tool_call_id=p.tool_call_id,
-                    parent_step_id=p.parent_step_id,
-                    subagent_id=p.subagent_id,
-                    subagent_title=p.subagent_title,
-                    status="running",
-                    args_summary=p.args_summary,
-                    hidden=bool(p.hidden),
-                    is_meta=bool(p.is_meta),
-                )
+            self._apply_step_start(p)
         elif isinstance(p, StepRetryPayload):
             step = self._ensure_step(p.step_id, status="running")
             retries = list(step.retries)
@@ -516,42 +270,7 @@ class TurnFrameAccumulator:
                 }
             )
         elif isinstance(p, SubagentStepPayload):
-            step = self._ensure_step(p.parent_step_id, tool_name="subagent", title=p.subagent_title, status="running")
-            subs = list(step.subagent_steps)
-            existing_idx: int | None = None
-            for idx, cur_sub in enumerate(subs):
-                if (cur_sub.subagent_id, cur_sub.step_id) == (p.subagent_id, p.step_id):
-                    existing_idx = idx
-                    break
-            prev_sub = subs[existing_idx] if existing_idx is not None else None
-            sub_item = SnapshotSubagentStepRecord(
-                step_id=p.step_id,
-                subagent_id=p.subagent_id,
-                subagent_title=p.subagent_title,
-                title=p.title,
-                status=p.status,
-                step_index=p.step_index if p.step_index is not None else (prev_sub.step_index if prev_sub else None),
-                phase=p.phase if p.phase is not None else (prev_sub.phase if prev_sub else None),
-                category=p.category if p.category is not None else (prev_sub.category if prev_sub else None),
-                summary=p.summary if p.summary is not None else (prev_sub.summary if prev_sub else None),
-                tool_name=p.tool_name if p.tool_name is not None else (prev_sub.tool_name if prev_sub else None),
-                latency_ms=p.latency_ms if p.latency_ms is not None else (prev_sub.latency_ms if prev_sub else None),
-                ok=p.ok if p.ok is not None else (prev_sub.ok if prev_sub else None),
-                error_code=p.error_code if p.error_code is not None else (prev_sub.error_code if prev_sub else None),
-                args_summary=(
-                    p.args_summary if p.args_summary is not None else (prev_sub.args_summary if prev_sub else None)
-                ),
-                result_summary=(
-                    p.result_summary
-                    if p.result_summary is not None
-                    else (prev_sub.result_summary if prev_sub else None)
-                ),
-            )
-            if existing_idx is not None:
-                subs[existing_idx] = sub_item
-            else:
-                subs.append(sub_item)
-            self._steps[p.parent_step_id] = step.model_copy(update={"subagent_steps": subs})
+            self._apply_subagent_step(p)
         elif isinstance(p, ChartArtifactPayload):
             self._charts[p.chart_id] = p.model_dump(mode="python", by_alias=True, exclude_none=True, exclude={"seq"})
         elif isinstance(p, CustomArtifactPayload):
@@ -562,14 +281,7 @@ class TurnFrameAccumulator:
         elif isinstance(p, EvidenceMetaPayload):
             if p.citations:
                 for citation in p.citations:
-                    sig = json.dumps(
-                        citation,
-                        sort_keys=True,
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                        allow_nan=False,
-                        default=_json_default,
-                    )
+                    sig = _citation_signature(citation)
                     if sig not in self._citation_keys:
                         self._citation_keys.add(sig)
                         self._citations.append(dict(citation))
@@ -618,52 +330,180 @@ class TurnFrameAccumulator:
                 patch["progressPct"] = p.progress_pct
             self._tasks[p.task_uid] = merge_task_record(self._tasks.get(p.task_uid), patch)
         elif isinstance(p, DonePayload):
-            self._finish_reason = p.finish_reason
-            self._reason_detail = p.reason_detail
-            self._usage = dict(p.usage) if isinstance(p.usage, Mapping) else {}
-            self._telemetry = dict(p.telemetry) if isinstance(p.telemetry, Mapping) else self._telemetry
-            self._total_ms = p.total_ms if p.total_ms is not None else self._total_ms
-            self._total_steps = p.total_steps if p.total_steps is not None else self._total_steps
-            if self._phase in TERMINAL_TURN_PHASES:
-                self._status = _align_status_with_terminal_phase(self._phase, self._status, p.finish_reason)
-            else:
-                if p.finish_reason == "cancelled":
-                    self._status = "cancelled"
-                    self._phase = "cancelled"
-                elif p.finish_reason in {"hitl_paused", "disambiguation_required"}:
-                    self._status = "awaiting_hitl"
-                    self._phase = "parked_hitl"
-                elif p.finish_reason == "refused":
-                    self._status = "refused"
-                    self._phase = "done"
-                else:
-                    self._status = "completed"
-                    self._phase = "done"
-            self._finalize_running_steps("warn")
-            self._clean_content = self._compute_clean_content()
-            self._terminal_frame_seen = True
+            self._apply_done(p)
         elif isinstance(p, ErrorPayload):
-            if self._phase in TERMINAL_TURN_PHASES:
-                if self._phase == "failed":
-                    self._status = "error"
-                    self._error = {
-                        "errorCode": p.error_code,
-                        "message": p.message,
-                        "retryable": p.retryable,
-                    }
-                else:
-                    # 非 failed 终态下收到 error 帧：对齐既定终态且不覆写 _status / _error
-                    self._status = _align_status_with_terminal_phase(self._phase, self._status)
-            else:
+            self._apply_error(p)
+
+    def _apply_phase_changed(self, p: PhaseChangedPayload) -> None:
+        if p.is_subagent:
+            return
+        # 终态单调保护：已进入终态时同时忽略阶段覆写与迟到跃迁追加，确保 transitions[-1] 与 phase 一致
+        if self._phase in TERMINAL_TURN_PHASES:
+            return
+        if not is_allowed_transition(p.from_phase, p.to_phase):
+            if self._strict_transitions:
+                raise InvalidTransitionError(p.from_phase, p.to_phase)
+            return
+        if self._phase is not None and p.from_phase != self._phase:
+            if self._strict_transitions:
+                raise InvalidTransitionError(
+                    self._phase,
+                    p.to_phase,
+                    f"当前阶段为 {self._phase!r}，收到不连续跃迁来源 {p.from_phase!r}",
+                )
+            return
+        self._phase = p.to_phase
+        self._transitions.append(
+            TransitionRecord(
+                from_phase=p.from_phase,
+                to_phase=p.to_phase,
+                step=p.step,
+                reason=p.reason,
+                timestamp_ms=p.timestamp_ms,
+                metadata=dict(p.metadata),
+            )
+        )
+
+    def _apply_step_start(self, p: StepStartPayload) -> None:
+        if p.step_id in self._steps:
+            cur = self._steps[p.step_id]
+            # 与 TS 端归约统一：重复 step_start 保留既有 retries/subagent_steps 及未覆盖的关系标识字段
+            self._steps[p.step_id] = cur.model_copy(
+                update={
+                    "tool_name": p.tool_name,
+                    "title": p.title,
+                    "stage": p.stage,
+                    "step_index": p.step_index,
+                    "phase": p.phase,
+                    "category": p.category,
+                    "tool_call_id": p.tool_call_id if p.tool_call_id is not None else cur.tool_call_id,
+                    "parent_step_id": p.parent_step_id if p.parent_step_id is not None else cur.parent_step_id,
+                    "subagent_id": p.subagent_id if p.subagent_id is not None else cur.subagent_id,
+                    "subagent_title": p.subagent_title if p.subagent_title is not None else cur.subagent_title,
+                    "args_summary": p.args_summary,
+                    "hidden": bool(p.hidden),
+                    "is_meta": bool(p.is_meta),
+                    "status": "running",
+                    "ok": None,
+                    "latency_ms": 0,
+                    "summary": None,
+                    "error_code": None,
+                    "result_summary": None,
+                    "masked": False,
+                    "retries": cur.retries,
+                    "subagent_steps": cur.subagent_steps,
+                }
+            )
+            return
+        self._ensure_step(
+            p.step_id,
+            tool_name=p.tool_name,
+            title=p.title,
+            stage=p.stage,
+            step_index=p.step_index,
+            phase=p.phase,
+            category=p.category,
+            tool_call_id=p.tool_call_id,
+            parent_step_id=p.parent_step_id,
+            subagent_id=p.subagent_id,
+            subagent_title=p.subagent_title,
+            status="running",
+            args_summary=p.args_summary,
+            hidden=bool(p.hidden),
+            is_meta=bool(p.is_meta),
+        )
+
+    def _apply_subagent_step(self, p: SubagentStepPayload) -> None:
+        step = self._ensure_step(p.parent_step_id, tool_name="subagent", title=p.subagent_title, status="running")
+        subs = list(step.subagent_steps)
+        existing_idx: int | None = None
+        for idx, cur_sub in enumerate(subs):
+            if (cur_sub.subagent_id, cur_sub.step_id) == (p.subagent_id, p.step_id):
+                existing_idx = idx
+                break
+        prev_sub = subs[existing_idx] if existing_idx is not None else None
+        sub_item = SnapshotSubagentStepRecord(
+            step_id=p.step_id,
+            subagent_id=p.subagent_id,
+            subagent_title=p.subagent_title,
+            title=p.title,
+            status=p.status,
+            step_index=p.step_index if p.step_index is not None else (prev_sub.step_index if prev_sub else None),
+            phase=p.phase if p.phase is not None else (prev_sub.phase if prev_sub else None),
+            category=p.category if p.category is not None else (prev_sub.category if prev_sub else None),
+            summary=p.summary if p.summary is not None else (prev_sub.summary if prev_sub else None),
+            tool_name=p.tool_name if p.tool_name is not None else (prev_sub.tool_name if prev_sub else None),
+            latency_ms=p.latency_ms if p.latency_ms is not None else (prev_sub.latency_ms if prev_sub else None),
+            ok=p.ok if p.ok is not None else (prev_sub.ok if prev_sub else None),
+            error_code=p.error_code if p.error_code is not None else (prev_sub.error_code if prev_sub else None),
+            args_summary=(
+                p.args_summary if p.args_summary is not None else (prev_sub.args_summary if prev_sub else None)
+            ),
+            result_summary=(
+                p.result_summary
+                if p.result_summary is not None
+                else (prev_sub.result_summary if prev_sub else None)
+            ),
+        )
+        if existing_idx is not None:
+            subs[existing_idx] = sub_item
+        else:
+            subs.append(sub_item)
+        self._steps[p.parent_step_id] = step.model_copy(update={"subagent_steps": subs})
+
+    def _apply_done(self, p: DonePayload) -> None:
+        self._finish_reason = p.finish_reason
+        self._reason_detail = p.reason_detail
+        self._usage = dict(p.usage) if isinstance(p.usage, Mapping) else {}
+        self._telemetry = dict(p.telemetry) if isinstance(p.telemetry, Mapping) else self._telemetry
+        self._total_ms = p.total_ms if p.total_ms is not None else self._total_ms
+        self._total_steps = p.total_steps if p.total_steps is not None else self._total_steps
+        is_circuit_breaker = p.finish_reason == "circuit_breaker"
+        if self._phase in TERMINAL_TURN_PHASES:
+            # 坚守终态单调保护：已进入 done/cancelled/failed/parked_hitl 后严禁反向覆写或产生分裂快照
+            self._status = _align_status_with_terminal_phase(self._phase, self._status, p.finish_reason)
+        elif is_circuit_breaker:
+            # P0-E 统一终态语义：circuit_breaker 与 error 对称收敛为 failed / error
+            self._status = "error"
+            self._phase = "failed"
+        elif p.finish_reason == "cancelled":
+            self._status = "cancelled"
+            self._phase = "cancelled"
+        elif p.finish_reason in {"hitl_paused", "disambiguation_required"}:
+            self._status = "awaiting_hitl"
+            self._phase = "parked_hitl"
+        elif p.finish_reason == "refused":
+            self._status = "refused"
+            self._phase = "done"
+        else:
+            self._status = "completed"
+            self._phase = "done"
+        self._finalize_running_steps("error" if self._phase == "failed" else "warn")
+        self._clean_content = self._compute_clean_content()
+        self._terminal_frame_seen = True
+
+    def _apply_error(self, p: ErrorPayload) -> None:
+        if self._phase in TERMINAL_TURN_PHASES:
+            if self._phase == "failed":
                 self._status = "error"
-                self._phase = "failed"
                 self._error = {
                     "errorCode": p.error_code,
                     "message": p.message,
                     "retryable": p.retryable,
                 }
-            self._finalize_running_steps("error")
-            self._terminal_frame_seen = True
+            else:
+                # 非 failed 终态下收到 error 帧：对齐既定终态且不覆写 _status / _error
+                self._status = _align_status_with_terminal_phase(self._phase, self._status)
+        else:
+            self._status = "error"
+            self._phase = "failed"
+            self._error = {
+                "errorCode": p.error_code,
+                "message": p.message,
+                "retryable": p.retryable,
+            }
+        self._finalize_running_steps("error")
+        self._terminal_frame_seen = True
 
     def _compute_clean_content(self) -> str:
         raw = self.content_text

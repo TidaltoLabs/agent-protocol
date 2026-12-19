@@ -82,6 +82,7 @@ class ToolCallBlock(PersistedProtocolModel):
     call_id: str
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
+    signature: str | None = None
 
 
 class ToolResultBlock(PersistedProtocolModel):

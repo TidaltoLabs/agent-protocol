@@ -23,6 +23,11 @@
 - **同终态防倒退保护**：`merge_task_record` / `mergeTaskRecord` 对同终态重放锁定 `succeeded` 进度为 100、其余取 `max(prev, pct)`、非空字段冻结并仅允许补填缺值与 `summaryPayload` 缺键；
 - **占位符清理无副作用保留**：`strip_dangling_*_placeholders` 仅在实际删除悬空占位符时折叠空行并去首尾空白；
 - **新增导出**：Python 新增导出 `FINISH_REASONS`、`FinishReason`、`GUARD_SOURCES`、`IsoDateTime`、`TASK_STATUSES`、`TERMINAL_TASK_STATUSES`；TS 新增导出 `FINISH_REASONS`、`FinishReason`、`TASK_STATUSES`、`TERMINAL_TASK_STATUSES`、`GUARD_SOURCES`。
+- **M34a 契约加固、判别联合与模块拆分**：
+  - **TypeScript 19 联判别联合与 `readonly` 收紧**：`SseEventFrame` 重构为基于 `SseEventPayloadMap` 的 19 联判别联合（支持 `switch (frame.event)` 精确收窄 `frame.payload`），`buildSseFrame`/`formatSseFrame` 补充泛型重载，全部公开帧/快照/消息块/任务/审计接口补齐 `readonly` 与 `readonly T[]`；新增 `citationSignature`/`mergeCitations` 纯函数对齐 Python 去重追加策略；
+  - **Schema/Py/TS 字段补齐**：`HitlFormField` 新增非可空对象字段 `metadata`（防止 `rows` 等 UI 扩展元数据被 `extra="ignore"` 静默剥离）；新增 `$defs.DoneUsage` 并在 `TurnUsage`、`TurnAuditRecord`、`done.usage` 补齐可选非负整数 `reasoningTokens`（Python `reasoning_tokens` / wire `reasoningTokens`，严拒负数、布尔与 `snake_case`）；`ThinkingDeltaPayload` 与 `ToolCallBlock` 补齐可选 `signature` 透传字段；
+  - **跨端归约语义统一（P0-E）**：`TurnFrameAccumulator` 将非终态下的 `done(finishReason="circuit_breaker")` 统一收敛为 `phase="failed"` / `status="error"` 并严格坚守终态单调保护（已进入 `done`/`cancelled`/`failed`/`parked_hitl` 后不被后续 `done` 反向覆写，且 `phase="failed"` 或 `circuit_breaker` 终态下残余 `running` 步骤均标为 `"error"`）；重复 `step_start` 帧统一为保留既有 `retries`、`subagent_steps` 及本次未提供的关系标识字段；移除 `snapshot.py` 中两处不可达的 `if self._status == "idle"` 死分支；`SseEventFrame.model_validate(dict)` 增加按 `event` 精准派发校验；双端 `citationSignature`/`_citation_signature` 严格拦截 `NaN`/`Infinity`/循环引用/`undefined`；
+  - **超长模块拆分**：Python `events.py` 拆分为 `_wire.py`、`event_payloads.py`、`events.py`（消除 `build_sse_frame`/`format_sse_frame` 校验样板重复）；`snapshot.py` 拆分为 `snapshot_models.py`、`snapshot.py`；TS `events.ts` 拆分为 `event-types.ts`、`_schema-validator.ts`、`events.ts`；全部业务源码均 `< 500 LOC` 且保持公开导出完全兼容。
 
 ## [1.0.0] - 2026-12-19
 

@@ -79,6 +79,7 @@ class TurnUsage(ProtocolModel):
     completion_tokens: int = 0
     total_tokens: int = 0
     cached_tokens: int = 0
+    reasoning_tokens: int = Field(default=0, ge=0)
     cache_hit_pct: float | None = Field(default=None, allow_inf_nan=False)
 
 
@@ -134,6 +135,7 @@ class HitlFormField(PersistedProtocolModel):
     options: list[HitlOption] = Field(default_factory=list)
     allow_custom: StrictBool = False
     description: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class HitlRequestPayload(PersistedProtocolModel):

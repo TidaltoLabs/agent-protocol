@@ -34,6 +34,7 @@ class TurnAuditRecord(PersistedProtocolModel):
     completion_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
     cached_tokens: int = Field(default=0, ge=0)
+    reasoning_tokens: int = Field(default=0, ge=0)
     model_slot: str | None = None
     provider_id: str | None = None
     system1_ready: bool = False

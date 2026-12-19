@@ -309,6 +309,44 @@ export const PROTOCOL_SCHEMA = {
             "null"
           ],
           "default": null
+        },
+        "metadata": {
+          "type": "object",
+          "default": {}
+        }
+      }
+    },
+    "DoneUsage": {
+      "type": "object",
+      "additionalProperties": true,
+      "x-extraPolicy": "allow",
+      "properties": {
+        "promptTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completionTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cachedTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reasoningTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cacheHitPct": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
         }
       }
     },
@@ -432,6 +470,13 @@ export const PROTOCOL_SCHEMA = {
           "done": {
             "type": "boolean",
             "default": false
+          },
+          "signature": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1277,7 +1322,7 @@ export const PROTOCOL_SCHEMA = {
             "default": null
           },
           "usage": {
-            "type": "object",
+            "$ref": "#/$defs/DoneUsage",
             "default": {}
           },
           "telemetry": {
