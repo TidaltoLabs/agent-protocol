@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [1.2.0] - 2026-12-21
+
+### 正式版切正说明（GA）
+- 经两大生产业务宿主（`huanxi-menagement` 与 `big-data-project`）基于 `v1.2.0-rc.3` 联合复验并签字 **`Go for v1.2.0 GA`**，且通过 `agent-kit` `R07` 终局深度自审与三轮双路红队复审（**`PASS · 0 P0 / 0 P1`**），与 `v1.2.0-rc.3` **零业务逻辑差异**锁步切正发布正式版 `1.2.0`（PyPI `1.2.0` / npm `latest=1.2.0`）。
+- 汇总 `v1.2.0-rc.1 ~ rc.3` 核心演进：双端统一 `ToolResultKind`（缺省省略 `resultKind` 保持零 diff）、随包跨语言 Golden Fixtures（Python `load_golden_fixtures` / TS `./fixtures/*`）、严格 `TurnUsage.cache_hit_pct` 与外部 `BaseModel` 线缆键名校验、发布脚本精确边界正则与 `__version__` 断言、npm 发布幂等跳过与 `--no-provenance` 回退。
+
 ## [1.2.0-rc.3] - 2026-12-21
 
 ### 问题修复与发布加固
