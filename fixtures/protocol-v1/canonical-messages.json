@@ -1,0 +1,271 @@
+{
+  "schemaVersion": "1.2.0",
+  "description": "agent-protocol v1 CanonicalMessage 与 6 类 ContentBlock 跨语言黄金契约用例（含 ToolResultBlock.resultKind 合法/缺省往返与反例）",
+  "cases": [
+    {
+      "id": "valid-user-text-message",
+      "description": "合法的 user 角色纯文本消息",
+      "expectValid": true,
+      "message": {
+        "id": "msg_user_01",
+        "role": "user",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "请汇总近 7 日各厂区关键运行指标。"
+          }
+        ],
+        "createdAt": "2026-12-20T08:00:00Z",
+        "metadata": {
+          "channel": "web"
+        }
+      }
+    },
+    {
+      "id": "valid-assistant-thinking-and-tool-call",
+      "description": "合法的 assistant 角色思考块（含 signature）与工具调用块（含 signature）",
+      "expectValid": true,
+      "message": {
+        "id": "msg_asst_01",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "thinking",
+            "thinking": "先检索近 7 日明细指标。",
+            "signature": "sig_think_01"
+          },
+          {
+            "type": "tool_call",
+            "callId": "call_sql_01",
+            "name": "ws_run_sql",
+            "arguments": {
+              "days": 7,
+              "metric": "output"
+            },
+            "signature": "sig_tool_01"
+          }
+        ],
+        "createdAt": "2026-12-20T08:00:01Z",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "valid-tool-result-default-omits-result-kind",
+      "description": "ToolResultBlock 未指定 resultKind 时序列化必须省略 resultKind 键（字节级兼容存量）",
+      "expectValid": true,
+      "expectOmitKeys": ["resultKind"],
+      "message": {
+        "id": "msg_tool_default",
+        "role": "tool",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "callId": "call_sql_01",
+            "name": "ws_run_sql",
+            "content": "{\"rows\": 12}",
+            "isError": false
+          }
+        ],
+        "metadata": {}
+      }
+    },
+    {
+      "id": "valid-tool-result-all-result-kinds",
+      "description": "覆盖 ToolResultKind 全部 6 个合法枚举值往返",
+      "expectValid": true,
+      "message": {
+        "id": "msg_tool_kinds",
+        "role": "tool",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "callId": "call_k1",
+            "name": "tool_a",
+            "content": "执行成功",
+            "isError": false,
+            "resultKind": "executed"
+          },
+          {
+            "type": "tool_result",
+            "callId": "call_k2",
+            "name": "tool_b",
+            "content": "等待人工审批",
+            "isError": false,
+            "resultKind": "hitl_waiting"
+          },
+          {
+            "type": "tool_result",
+            "callId": "call_k3",
+            "name": "tool_c",
+            "content": "同批兄弟调用已跳过",
+            "isError": false,
+            "resultKind": "hitl_sibling_skipped"
+          },
+          {
+            "type": "tool_result",
+            "callId": "call_k4",
+            "name": "tool_d",
+            "content": "用户已取消",
+            "isError": true,
+            "resultKind": "cancelled"
+          },
+          {
+            "type": "tool_result",
+            "callId": "call_k5",
+            "name": "tool_e",
+            "content": "运行中止",
+            "isError": true,
+            "resultKind": "aborted"
+          },
+          {
+            "type": "tool_result",
+            "callId": "call_k6",
+            "name": "tool_f",
+            "content": "配对修复占位",
+            "isError": true,
+            "resultKind": "pairing_repaired"
+          }
+        ],
+        "metadata": {}
+      }
+    },
+    {
+      "id": "valid-image-and-artifact-ref-blocks",
+      "description": "覆盖 ImageBlock（URL 与 Base64）与 ArtifactRefBlock 往返",
+      "expectValid": true,
+      "message": {
+        "id": "msg_media_01",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "image",
+            "url": "https://example.com/chart.png",
+            "mimeType": "image/png"
+          },
+          {
+            "type": "image",
+            "base64": "iVBORw0KGgo=",
+            "mimeType": "image/png"
+          },
+          {
+            "type": "artifact_ref",
+            "taskUid": "tsk_report_01",
+            "taskType": "deep_report",
+            "title": "月度运行专项报告",
+            "status": "succeeded"
+          }
+        ],
+        "metadata": {}
+      }
+    },
+    {
+      "id": "valid-full-six-content-blocks",
+      "description": "单条 CanonicalMessage 完整覆盖全部 6 种 ContentBlock",
+      "expectValid": true,
+      "message": {
+        "id": "msg_all_6",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "汇总完成，详情如下。"
+          },
+          {
+            "type": "thinking",
+            "thinking": "已完成数据校验。",
+            "signature": "sig_th_all"
+          },
+          {
+            "type": "tool_call",
+            "callId": "call_all_1",
+            "name": "generate_report",
+            "arguments": {
+              "format": "pdf"
+            }
+          },
+          {
+            "type": "tool_result",
+            "callId": "call_all_1",
+            "name": "generate_report",
+            "content": "已生成",
+            "isError": false,
+            "resultKind": "executed"
+          },
+          {
+            "type": "image",
+            "url": "https://example.com/summary.webp",
+            "mimeType": "image/webp"
+          },
+          {
+            "type": "artifact_ref",
+            "taskUid": "tsk_pdf_01",
+            "taskType": "pdf_export",
+            "title": "汇总报告.pdf",
+            "status": "succeeded"
+          }
+        ],
+        "createdAt": "2026-12-20T09:15:30.25Z",
+        "metadata": {
+          "traceId": "tr_all_6"
+        }
+      }
+    },
+    {
+      "id": "valid-forward-compat-ignore-unknown-field",
+      "description": "持久化模型对未知未来字段应安全忽略（extra=ignore）",
+      "expectValid": true,
+      "message": {
+        "id": "msg_fwd_01",
+        "role": "tool",
+        "futureMessageField": "ignored",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "callId": "call_fwd_1",
+            "name": "lookup",
+            "content": "ok",
+            "isError": false,
+            "resultKind": "executed",
+            "futureBlockField": 123
+          }
+        ],
+        "metadata": {}
+      }
+    },
+    {
+      "id": "invalid-tool-result-bad-result-kind",
+      "description": "ToolResultBlock.resultKind 非法枚举值必须被拒绝",
+      "expectValid": false,
+      "message": {
+        "role": "tool",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "callId": "call_bad_1",
+            "name": "lookup",
+            "content": "bad",
+            "isError": false,
+            "resultKind": "unknown_kind"
+          }
+        ]
+      }
+    },
+    {
+      "id": "invalid-tool-result-string-is-error",
+      "description": "ToolResultBlock.isError 非布尔值必须被拒绝",
+      "expectValid": false,
+      "message": {
+        "role": "tool",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "callId": "call_bad_2",
+            "name": "lookup",
+            "content": "bad",
+            "isError": "false"
+          }
+        ]
+      }
+    }
+  ]
+}

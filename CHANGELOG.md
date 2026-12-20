@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## [1.2.0-rc.1] - 2026-12-20
+
+### 新增与改进
+- **统一 `ToolResultKind`（双端同步）**：新增 `TOOL_RESULT_KINDS`（`executed`、`hitl_waiting`、`hitl_sibling_skipped`、`cancelled`、`aborted`、`pairing_repaired`）与 `ToolResultKind` 类型；Python `ToolResultBlock` 新增可选 `result_kind: ToolResultKind | None = None`（wire alias `resultKind`，为 `None` 时 `model_dump(by_alias=True, exclude_none=True)` 严格不输出该键，保障存量序列化字节级零 diff）；TypeScript `ToolResultBlock` 同步新增 `resultKind?: ToolResultKind | null`。
+- **随包跨语言 Golden Fixtures**：在 `fixtures/protocol-v1/` 纳入 `sse-events.json`（与总仓字节级一致），新增 `canonical-messages.json`（覆盖 `CanonicalMessage` 与全部 6 类 `ContentBlock` 及 `resultKind` 往返/省略/反例）与 `turn-snapshots.json`（覆盖多步工具、`evidence_table` `metadata`、`hitl_request`、`circuit_breaker` 失败态与 `done.usage.reasoningTokens`）。扩展 `scripts/sync-schema.mjs` 将夹具同步至 `python/src/tidaltolabs/agent_protocol/_fixtures/` 与 `ts/fixtures/` 并强化 `--check` 校验；Python 新增 `load_golden_fixtures` / `load_sse_golden_cases`（基于 `importlib.resources` 并含防路径穿越与深拷贝缓存隔离），TS 在 `package.json` 导出 `./fixtures/*` 且保持 `"sideEffects": false`。
+- **扩展属性模糊测试（`O4`）**：Python（Hypothesis）与 TypeScript（fast-check）新增全 19 类 SSE v1 事件随机合法帧往返、`CanonicalMessage`/6 类 `ContentBlock`（含 `resultKind`）往返及合法阶段跃迁流不变式测试。
+
+### 问题修复（R05 实查 P1）
+- **禁止跨事件 `SsePayloadBase` 混入 `extra` 污染线缆帧（Python）**：`events.py` `_coerce_and_validate_payload` 拦截传入与目标 `event` 不匹配的 `SsePayloadBase` 实例并抛出 `ProtocolValidationError("INVALID_JSON_PAYLOAD", ...)`（仍兼容目标事件 `BaseModel`、非 `SsePayloadBase` 兼容模型及合法 `Mapping`）。
+- **修复非 `failed` 终态下 `error` 帧误标步骤及提前封死后续 `done`（Python）**：`snapshot.py` `_apply_error` 在 `self._phase` 已处于 `parked_hitl` / `done` / `cancelled` 时，不再调用 `_finalize_running_steps("error")` 也不再置 `self._terminal_frame_seen = True`，避免吞没紧随其后的合法 `done(finishReason="hitl_paused")` 帧。
+- **`TurnUsage` 校验严格对齐 `$defs.DoneUsage`（Python）**：`tasks.py` 中 `prompt_tokens`、`completion_tokens`、`total_tokens`、`cached_tokens`、`reasoning_tokens` 收紧为 `StrictInt = Field(default=0, ge=0)`，`cache_hit_pct` 收紧为非负且拒收 `bool` 的 `float | None`。
+
 ## [1.1.0] - 2026-12-20
 
 ### 正式版发布（GA）

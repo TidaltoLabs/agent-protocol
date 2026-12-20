@@ -13,6 +13,23 @@ from tidaltolabs.agent_protocol._schema import load_protocol_schema
 
 MessageRole = Literal["system", "user", "assistant", "tool"]
 
+ToolResultKind = Literal[
+    "executed",
+    "hitl_waiting",
+    "hitl_sibling_skipped",
+    "cancelled",
+    "aborted",
+    "pairing_repaired",
+]
+TOOL_RESULT_KINDS: tuple[ToolResultKind, ...] = (
+    "executed",
+    "hitl_waiting",
+    "hitl_sibling_skipped",
+    "cancelled",
+    "aborted",
+    "pairing_repaired",
+)
+
 _ISO_DATETIME_RE = re.compile(load_protocol_schema()["x-isoDateTimePattern"])
 
 
@@ -93,6 +110,7 @@ class ToolResultBlock(PersistedProtocolModel):
     name: str
     content: str
     is_error: StrictBool = False
+    result_kind: ToolResultKind | None = None
 
 
 class ImageBlock(PersistedProtocolModel):

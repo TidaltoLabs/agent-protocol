@@ -1,6 +1,6 @@
 {
   "name": "@tidaltolabs/agent-protocol",
-  "version": "1.1.0",
+  "version": "1.2.0-rc.1",
   "description": "TidaltoLabs Agent Kit 跨语言同源 SSE v1 事件帧、Canonical 消息与任务契约（TypeScript）",
   "license": "Apache-2.0",
   "author": "TidaltoLabs",
@@ -28,10 +28,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./fixtures/sse-events.json": "./fixtures/sse-events.json",
+    "./fixtures/canonical-messages.json": "./fixtures/canonical-messages.json",
+    "./fixtures/turn-snapshots.json": "./fixtures/turn-snapshots.json",
+    "./fixtures/*": "./fixtures/*"
   },
   "files": [
     "dist",
+    "fixtures",
     "LICENSE",
     "NOTICE",
     "README.md"

@@ -1,0 +1,680 @@
+{
+  "schemaVersion": "1.2.0",
+  "description": "agent-protocol v1 典型事件流归约黄金用例（覆盖多步工具、evidence_table metadata、hitl_request、circuit_breaker 失败态与 done.usage.reasoningTokens）",
+  "cases": [
+    {
+      "id": "multi-step-tools-evidence-metadata-and-reasoning-tokens",
+      "description": "多步工具执行（含重试、子代理步骤、图表与悬空占位符清理）、evidence_table metadata 与 done.usage.reasoningTokens",
+      "frames": [
+        {
+          "event": "run_started",
+          "payload": {
+            "seq": 1,
+            "runId": "run_snap_01",
+            "conversationUid": "conv_snap_01",
+            "mode": "default"
+          }
+        },
+        {
+          "event": "phase_changed",
+          "payload": {
+            "seq": 2,
+            "fromPhase": "ingress",
+            "toPhase": "route",
+            "step": 0,
+            "reason": "intent_routed"
+          }
+        },
+        {
+          "event": "phase_changed",
+          "payload": {
+            "seq": 3,
+            "fromPhase": "route",
+            "toPhase": "reconcile",
+            "step": 1,
+            "reason": "enter_loop"
+          }
+        },
+        {
+          "event": "phase_changed",
+          "payload": {
+            "seq": 4,
+            "fromPhase": "reconcile",
+            "toPhase": "call_llm",
+            "step": 1,
+            "reason": "call_model"
+          }
+        },
+        {
+          "event": "thinking_delta",
+          "payload": {
+            "seq": 5,
+            "delta": "正在规划两步查询。",
+            "elapsedMs": 120
+          }
+        },
+        {
+          "event": "phase_changed",
+          "payload": {
+            "seq": 6,
+            "fromPhase": "call_llm",
+            "toPhase": "act_tools",
+            "step": 1,
+            "reason": "tool_calls"
+          }
+        },
+        {
+          "event": "step_start",
+          "payload": {
+            "seq": 7,
+            "stepId": "step_1",
+            "toolName": "ws_run_sql",
+            "title": "查询汇总明细",
+            "stepIndex": 1,
+            "phase": "execute_query",
+            "category": "data_query",
+            "toolCallId": "tc_1"
+          }
+        },
+        {
+          "event": "step_retry",
+          "payload": {
+            "seq": 8,
+            "stepId": "step_1",
+            "attempt": 1,
+            "maxAttempts": 2,
+            "reasonCode": "LIMIT_ADDED",
+            "reasonText": "补全结果集上限",
+            "fixHint": "LIMIT 100"
+          }
+        },
+        {
+          "event": "step_end",
+          "payload": {
+            "seq": 9,
+            "stepId": "step_1",
+            "status": "ok",
+            "latencyMs": 85,
+            "summary": "命中 2 行明细",
+            "ok": true,
+            "resultSummary": {
+              "rowCount": 2
+            }
+          }
+        },
+        {
+          "event": "step_start",
+          "payload": {
+            "seq": 10,
+            "stepId": "step_2",
+            "toolName": "subagent",
+            "title": "并行校验口径",
+            "stepIndex": 2,
+            "category": "verify"
+          }
+        },
+        {
+          "event": "subagent_step",
+          "payload": {
+            "seq": 11,
+            "parentStepId": "step_2",
+            "subagentId": "sub_1",
+            "subagentTitle": "口径核查器",
+            "stepId": "sub_s1",
+            "status": "ok",
+            "title": "校验字段单位",
+            "stepIndex": 1,
+            "toolName": "ws_describe_asset",
+            "latencyMs": 18,
+            "ok": true
+          }
+        },
+        {
+          "event": "step_end",
+          "payload": {
+            "seq": 12,
+            "stepId": "step_2",
+            "status": "ok",
+            "latencyMs": 42,
+            "summary": "校验通过"
+          }
+        },
+        {
+          "event": "chart",
+          "payload": {
+            "seq": 13,
+            "chartId": "ch_1",
+            "chartType": "bar",
+            "title": "部门产值",
+            "option": {
+              "series": [
+                {
+                  "type": "bar",
+                  "data": [10, 20]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": "evidence_table",
+          "payload": {
+            "seq": 14,
+            "tableId": "tbl_1",
+            "title": "产值汇总表",
+            "columns": ["部门", "产值"],
+            "rows": [
+              ["研发", 10],
+              ["运营", 20]
+            ],
+            "totalRows": 2,
+            "truncated": false,
+            "metadata": {
+              "scopeCode": "org.a1",
+              "source": "starrocks"
+            }
+          }
+        },
+        {
+          "event": "evidence_meta",
+          "payload": {
+            "seq": 15,
+            "citations": [
+              {
+                "id": "cit_1",
+                "label": "指标口径"
+              },
+              {
+                "label": "指标口径",
+                "id": "cit_1"
+              }
+            ],
+            "metadata": {
+              "dataset": "kpi_daily"
+            }
+          }
+        },
+        {
+          "event": "content_delta",
+          "payload": {
+            "seq": 16,
+            "delta": "已完成分析：\n[[chart:ch_1]]\n[[chart:ch_missing]]"
+          }
+        },
+        {
+          "event": "phase_changed",
+          "payload": {
+            "seq": 17,
+            "fromPhase": "act_tools",
+            "toPhase": "finalize",
+            "step": 2,
+            "reason": "stop"
+          }
+        },
+        {
+          "event": "phase_changed",
+          "payload": {
+            "seq": 18,
+            "fromPhase": "finalize",
+            "toPhase": "done",
+            "step": 2,
+            "reason": "stop"
+          }
+        },
+        {
+          "event": "done",
+          "payload": {
+            "seq": 19,
+            "finishReason": "stop",
+            "usage": {
+              "promptTokens": 400,
+              "completionTokens": 120,
+              "totalTokens": 520,
+              "cachedTokens": 200,
+              "reasoningTokens": 32
+            },
+            "telemetry": {
+              "modelSlot": "chat.main"
+            },
+            "totalMs": 310,
+            "totalSteps": 2
+          }
+        }
+      ],
+      "expectedSnapshot": {
+        "runId": "run_snap_01",
+        "conversationUid": "conv_snap_01",
+        "mode": "default",
+        "status": "completed",
+        "finishReason": "stop",
+        "thinkingText": "正在规划两步查询。",
+        "thinkingElapsedMs": 120,
+        "content": "已完成分析：\n[[chart:ch_1]]\n[[chart:ch_missing]]",
+        "cleanContent": "已完成分析：\n[[chart:ch_1]]",
+        "steps": [
+          {
+            "stepId": "step_1",
+            "toolName": "ws_run_sql",
+            "title": "查询汇总明细",
+            "stepIndex": 1,
+            "phase": "execute_query",
+            "category": "data_query",
+            "toolCallId": "tc_1",
+            "status": "ok",
+            "latencyMs": 85,
+            "ok": true,
+            "summary": "命中 2 行明细",
+            "resultSummary": {
+              "rowCount": 2
+            },
+            "masked": false,
+            "hidden": false,
+            "isMeta": false,
+            "retries": [
+              {
+                "attempt": 1,
+                "maxAttempts": 2,
+                "reasonCode": "LIMIT_ADDED",
+                "reasonText": "补全结果集上限",
+                "fixHint": "LIMIT 100"
+              }
+            ],
+            "subagentSteps": []
+          },
+          {
+            "stepId": "step_2",
+            "toolName": "subagent",
+            "title": "并行校验口径",
+            "stepIndex": 2,
+            "category": "verify",
+            "status": "ok",
+            "latencyMs": 42,
+            "ok": true,
+            "summary": "校验通过",
+            "masked": false,
+            "hidden": false,
+            "isMeta": false,
+            "retries": [],
+            "subagentSteps": [
+              {
+                "stepId": "sub_s1",
+                "subagentId": "sub_1",
+                "subagentTitle": "口径核查器",
+                "title": "校验字段单位",
+                "status": "ok",
+                "stepIndex": 1,
+                "toolName": "ws_describe_asset",
+                "latencyMs": 18,
+                "ok": true
+              }
+            ]
+          }
+        ],
+        "charts": [
+          {
+            "chartId": "ch_1",
+            "chartType": "bar",
+            "title": "部门产值",
+            "option": {
+              "series": [
+                {
+                  "type": "bar",
+                  "data": [10, 20]
+                }
+              ]
+            }
+          }
+        ],
+        "customArtifacts": [],
+        "evidenceTables": [
+          {
+            "tableId": "tbl_1",
+            "title": "产值汇总表",
+            "columns": ["部门", "产值"],
+            "rows": [
+              ["研发", 10],
+              ["运营", 20]
+            ],
+            "totalRows": 2,
+            "truncated": false,
+            "maskedColumns": [],
+            "metadata": {
+              "scopeCode": "org.a1",
+              "source": "starrocks"
+            }
+          }
+        ],
+        "citations": [
+          {
+            "id": "cit_1",
+            "label": "指标口径"
+          }
+        ],
+        "evidenceMeta": {
+          "dataset": "kpi_daily"
+        },
+        "tasks": [],
+        "usage": {
+          "promptTokens": 400,
+          "completionTokens": 120,
+          "totalTokens": 520,
+          "cachedTokens": 200,
+          "reasoningTokens": 32
+        },
+        "telemetry": {
+          "modelSlot": "chat.main"
+        },
+        "totalMs": 310,
+        "totalSteps": 2,
+        "phase": "done",
+        "transitions": [
+          {
+            "fromPhase": "ingress",
+            "toPhase": "route",
+            "step": 0,
+            "reason": "intent_routed",
+            "metadata": {}
+          },
+          {
+            "fromPhase": "route",
+            "toPhase": "reconcile",
+            "step": 1,
+            "reason": "enter_loop",
+            "metadata": {}
+          },
+          {
+            "fromPhase": "reconcile",
+            "toPhase": "call_llm",
+            "step": 1,
+            "reason": "call_model",
+            "metadata": {}
+          },
+          {
+            "fromPhase": "call_llm",
+            "toPhase": "act_tools",
+            "step": 1,
+            "reason": "tool_calls",
+            "metadata": {}
+          },
+          {
+            "fromPhase": "act_tools",
+            "toPhase": "finalize",
+            "step": 2,
+            "reason": "stop",
+            "metadata": {}
+          },
+          {
+            "fromPhase": "finalize",
+            "toPhase": "done",
+            "step": 2,
+            "reason": "stop",
+            "metadata": {}
+          }
+        ]
+      }
+    },
+    {
+      "id": "hitl-request-parked-hitl-resilient-to-error",
+      "description": "hitl_request 进入 parked_hitl 后即便遭遇迟到 error 帧，仍不得把残余步骤标错且必须允许紧随的合法 done(hitl_paused) 收敛",
+      "frames": [
+        {
+          "event": "run_started",
+          "payload": {
+            "seq": 1,
+            "runId": "run_hitl_01",
+            "conversationUid": "conv_hitl_01",
+            "mode": "default"
+          }
+        },
+        {
+          "event": "phase_changed",
+          "payload": {
+            "seq": 2,
+            "fromPhase": "ingress",
+            "toPhase": "route",
+            "step": 0,
+            "reason": "check_policy"
+          }
+        },
+        {
+          "event": "step_start",
+          "payload": {
+            "seq": 3,
+            "stepId": "step_approve",
+            "toolName": "create_schedule",
+            "title": "等待审批创建定时任务"
+          }
+        },
+        {
+          "event": "hitl_request",
+          "payload": {
+            "seq": 4,
+            "requestId": "hitl_01",
+            "kind": "approval",
+            "prompt": "确认创建定时任务吗？",
+            "options": [
+              {
+                "id": "approve",
+                "label": "确认"
+              },
+              {
+                "id": "reject",
+                "label": "取消"
+              }
+            ],
+            "allowCustomInput": true
+          }
+        },
+        {
+          "event": "phase_changed",
+          "payload": {
+            "seq": 5,
+            "fromPhase": "route",
+            "toPhase": "parked_hitl",
+            "step": 0,
+            "reason": "await_user"
+          }
+        },
+        {
+          "event": "error",
+          "payload": {
+            "seq": 6,
+            "errorCode": "LATE_NON_FATAL",
+            "message": "不应封死后续 done(hitl_paused)",
+            "retryable": false
+          }
+        },
+        {
+          "event": "done",
+          "payload": {
+            "seq": 7,
+            "finishReason": "hitl_paused",
+            "usage": {
+              "promptTokens": 80,
+              "completionTokens": 20,
+              "totalTokens": 100,
+              "reasoningTokens": 10
+            }
+          }
+        }
+      ],
+      "expectedSnapshot": {
+        "runId": "run_hitl_01",
+        "conversationUid": "conv_hitl_01",
+        "mode": "default",
+        "status": "awaiting_hitl",
+        "finishReason": "hitl_paused",
+        "thinkingText": "",
+        "thinkingElapsedMs": 0,
+        "content": "",
+        "cleanContent": "",
+        "steps": [
+          {
+            "stepId": "step_approve",
+            "toolName": "create_schedule",
+            "title": "等待审批创建定时任务",
+            "status": "warn",
+            "latencyMs": 0,
+            "ok": false,
+            "masked": false,
+            "hidden": false,
+            "isMeta": false,
+            "retries": [],
+            "subagentSteps": []
+          }
+        ],
+        "charts": [],
+        "customArtifacts": [],
+        "evidenceTables": [],
+        "citations": [],
+        "evidenceMeta": {},
+        "pendingHitl": {
+          "requestId": "hitl_01",
+          "kind": "approval",
+          "prompt": "确认创建定时任务吗？",
+          "options": [
+            {
+              "id": "approve",
+              "label": "确认",
+              "metadata": {}
+            },
+            {
+              "id": "reject",
+              "label": "取消",
+              "metadata": {}
+            }
+          ],
+          "multiSelect": false,
+          "fields": [],
+          "initialValues": {},
+          "allowCustomInput": true,
+          "metadata": {}
+        },
+        "tasks": [],
+        "usage": {
+          "promptTokens": 80,
+          "completionTokens": 20,
+          "totalTokens": 100,
+          "reasoningTokens": 10
+        },
+        "phase": "parked_hitl",
+        "transitions": [
+          {
+            "fromPhase": "ingress",
+            "toPhase": "route",
+            "step": 0,
+            "reason": "check_policy",
+            "metadata": {}
+          },
+          {
+            "fromPhase": "route",
+            "toPhase": "parked_hitl",
+            "step": 0,
+            "reason": "await_user",
+            "metadata": {}
+          }
+        ]
+      }
+    },
+    {
+      "id": "circuit-breaker-failure-terminal",
+      "description": "done(finishReason=circuit_breaker) 统一收敛为 phase=failed、status=error，残余 running 步骤与子步骤均标 error",
+      "frames": [
+        {
+          "event": "run_started",
+          "payload": {
+            "seq": 1,
+            "runId": "run_cb_01",
+            "conversationUid": "conv_cb_01",
+            "mode": "default"
+          }
+        },
+        {
+          "event": "step_start",
+          "payload": {
+            "seq": 2,
+            "stepId": "step_loop",
+            "toolName": "ws_run_sql",
+            "title": "重复失败查询"
+          }
+        },
+        {
+          "event": "subagent_step",
+          "payload": {
+            "seq": 3,
+            "parentStepId": "step_loop",
+            "subagentId": "sub_cb",
+            "subagentTitle": "重试子任务",
+            "stepId": "sub_cb_1",
+            "status": "running",
+            "title": "等待响应"
+          }
+        },
+        {
+          "event": "done",
+          "payload": {
+            "seq": 4,
+            "finishReason": "circuit_breaker",
+            "reasonDetail": "同一失败签名触发熔断保护",
+            "usage": {
+              "promptTokens": 150,
+              "completionTokens": 15,
+              "totalTokens": 165,
+              "reasoningTokens": 5
+            }
+          }
+        }
+      ],
+      "expectedSnapshot": {
+        "runId": "run_cb_01",
+        "conversationUid": "conv_cb_01",
+        "mode": "default",
+        "status": "error",
+        "finishReason": "circuit_breaker",
+        "reasonDetail": "同一失败签名触发熔断保护",
+        "thinkingText": "",
+        "thinkingElapsedMs": 0,
+        "content": "",
+        "cleanContent": "",
+        "steps": [
+          {
+            "stepId": "step_loop",
+            "toolName": "ws_run_sql",
+            "title": "重复失败查询",
+            "status": "error",
+            "latencyMs": 0,
+            "ok": false,
+            "masked": false,
+            "hidden": false,
+            "isMeta": false,
+            "retries": [],
+            "subagentSteps": [
+              {
+                "stepId": "sub_cb_1",
+                "subagentId": "sub_cb",
+                "subagentTitle": "重试子任务",
+                "title": "等待响应",
+                "status": "error",
+                "ok": false
+              }
+            ]
+          }
+        ],
+        "charts": [],
+        "customArtifacts": [],
+        "evidenceTables": [],
+        "citations": [],
+        "evidenceMeta": {},
+        "tasks": [],
+        "usage": {
+          "promptTokens": 150,
+          "completionTokens": 15,
+          "totalTokens": 165,
+          "reasoningTokens": 5
+        },
+        "phase": "failed",
+        "transitions": []
+      }
+    }
+  ]
+}

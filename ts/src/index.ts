@@ -39,6 +39,7 @@ export {
   type SubagentStepPayload,
   type ThinkingDeltaPayload
 } from "./events.js";
+export { TOOL_RESULT_KINDS } from "./messages.js";
 export type {
   ArtifactRefBlock,
   CanonicalMessage,
@@ -48,7 +49,8 @@ export type {
   TextBlock,
   ThinkingBlock,
   ToolCallBlock,
-  ToolResultBlock
+  ToolResultBlock,
+  ToolResultKind
 } from "./messages.js";
 export {
   extractArtifactPlaceholders,

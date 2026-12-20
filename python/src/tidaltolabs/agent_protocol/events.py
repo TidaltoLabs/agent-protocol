@@ -107,6 +107,12 @@ def _coerce_and_validate_payload(
 
     model_cls = _PAYLOAD_MODELS[event_name]
     if isinstance(payload, BaseModel):
+        # 阻断跨事件 SsePayloadBase 实例借 extra="allow" 混入未知字段污染目标事件线缆帧
+        if isinstance(payload, SsePayloadBase) and not isinstance(payload, model_cls):
+            raise ProtocolValidationError(
+                "INVALID_JSON_PAYLOAD",
+                f"事件 {event_name!r} 需要 {model_cls.__name__} 负载，实际收到 {type(payload).__name__}",
+            )
         raw_dict = payload.model_dump(mode="python", by_alias=True, exclude_none=True)
     elif isinstance(payload, Mapping):
         raw_dict = dict(payload)

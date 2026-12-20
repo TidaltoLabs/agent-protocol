@@ -38,7 +38,9 @@ from tidaltolabs.agent_protocol.events import (
     format_sse_frame,
     parse_sse_frame,
 )
+from tidaltolabs.agent_protocol.fixtures import load_golden_fixtures, load_sse_golden_cases
 from tidaltolabs.agent_protocol.messages import (
+    TOOL_RESULT_KINDS,
     ArtifactRefBlock,
     CanonicalMessage,
     ContentBlock,
@@ -51,6 +53,7 @@ from tidaltolabs.agent_protocol.messages import (
     ThinkingBlock,
     ToolCallBlock,
     ToolResultBlock,
+    ToolResultKind,
 )
 from tidaltolabs.agent_protocol.phases import (
     ALLOWED_TRANSITIONS,
@@ -100,7 +103,7 @@ from tidaltolabs.agent_protocol.tasks import (
     normalize_task_status,
 )
 
-__version__ = "1.1.0"
+__version__ = "1.2.0rc1"
 
 __all__ = [
     "__version__",
@@ -161,6 +164,7 @@ __all__ = [
     "TASK_STATUSES",
     "TERMINAL_TASK_STATUSES",
     "TERMINAL_TURN_PHASES",
+    "TOOL_RESULT_KINDS",
     "TURN_PHASES",
     "TaskStatus",
     "TextBlock",
@@ -170,6 +174,7 @@ __all__ = [
     "ToolAuditStatus",
     "ToolCallBlock",
     "ToolResultBlock",
+    "ToolResultKind",
     "TransitionRecord",
     "TurnAuditRecord",
     "TurnAuditStatus",
@@ -184,6 +189,8 @@ __all__ = [
     "format_sse_frame",
     "is_allowed_transition",
     "is_turn_phase",
+    "load_golden_fixtures",
+    "load_sse_golden_cases",
     "merge_task_record",
     "normalize_guard_source",
     "normalize_task_status",

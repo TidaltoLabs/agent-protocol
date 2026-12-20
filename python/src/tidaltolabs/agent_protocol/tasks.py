@@ -5,7 +5,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, BeforeValidator, Field, StrictBool, StrictInt, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    StrictBool,
+    StrictInt,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from tidaltolabs.agent_protocol._schema import load_protocol_schema
 from tidaltolabs.agent_protocol.errors import ProtocolValidationError
@@ -73,14 +82,22 @@ GuardSource = Annotated[
 
 
 class TurnUsage(ProtocolModel):
-    """单轮对话或子代理推理 Token 用量统计（含前缀缓存命中）。"""
+    """单轮对话或子代理推理 Token 用量统计（含前缀缓存命中，校验对齐 `$defs.DoneUsage`）。"""
 
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    total_tokens: int = 0
-    cached_tokens: int = 0
-    reasoning_tokens: int = Field(default=0, ge=0)
-    cache_hit_pct: float | None = Field(default=None, allow_inf_nan=False)
+    prompt_tokens: StrictInt = Field(default=0, ge=0)
+    completion_tokens: StrictInt = Field(default=0, ge=0)
+    total_tokens: StrictInt = Field(default=0, ge=0)
+    cached_tokens: StrictInt = Field(default=0, ge=0)
+    reasoning_tokens: StrictInt = Field(default=0, ge=0)
+    cache_hit_pct: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @field_validator("cache_hit_pct", mode="before")
+    @classmethod
+    def _reject_bool_cache_hit_pct(cls, value: Any) -> Any:
+        """拒收布尔值传入 `cache_hit_pct`，防止 `True`/`False` 被静默转换为 `1.0`/`0.0`。"""
+        if isinstance(value, bool):
+            raise ValueError("cache_hit_pct 不允许为布尔值")
+        return value
 
 
 class ArtifactRef(PersistedProtocolModel):

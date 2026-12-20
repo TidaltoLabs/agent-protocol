@@ -505,17 +505,20 @@ class TurnFrameAccumulator:
                     "message": p.message,
                     "retryable": p.retryable,
                 }
+                self._finalize_running_steps("error")
+                self._terminal_frame_seen = True
             else:
-                # 非 failed 终态下收到 error 帧：对齐既定终态且不覆写 _status / _error
+                # 非 failed 终态（parked_hitl / done / cancelled）下收到 error 帧：
+                # 仅对齐既定终态，不覆写 _status/_error、不将残余步骤标错、也不封死紧随的合法 done 帧
                 self._status = _align_status_with_terminal_phase(self._phase, self._status)
-        else:
-            self._status = "error"
-            self._phase = "failed"
-            self._error = {
-                "errorCode": p.error_code,
-                "message": p.message,
-                "retryable": p.retryable,
-            }
+            return
+        self._status = "error"
+        self._phase = "failed"
+        self._error = {
+            "errorCode": p.error_code,
+            "message": p.message,
+            "retryable": p.retryable,
+        }
         self._finalize_running_steps("error")
         self._terminal_frame_seen = True
 

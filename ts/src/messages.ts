@@ -1,6 +1,19 @@
 /** 消息角色 */
 export type MessageRole = "system" | "user" | "assistant" | "tool";
 
+/** 工具返回结果来源分类常量列表（与 Python `TOOL_RESULT_KINDS` 严格同源） */
+export const TOOL_RESULT_KINDS = [
+  "executed",
+  "hitl_waiting",
+  "hitl_sibling_skipped",
+  "cancelled",
+  "aborted",
+  "pairing_repaired"
+] as const;
+
+/** 工具返回结果来源分类 */
+export type ToolResultKind = (typeof TOOL_RESULT_KINDS)[number];
+
 export interface TextBlock {
   readonly type: "text";
   readonly text: string;
@@ -27,6 +40,8 @@ export interface ToolResultBlock {
   readonly name: string;
   readonly content: string;
   readonly isError: boolean;
+  /** 可选工具结果来源分类（缺省时不输出 resultKind 键，保障存量向后兼容） */
+  readonly resultKind?: ToolResultKind | null;
 }
 
 export interface ImageBlock {
