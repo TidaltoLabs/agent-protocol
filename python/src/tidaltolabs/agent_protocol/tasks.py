@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, BeforeValidator, Field, StrictBool, StrictInt, ValidationError
+from pydantic import BaseModel, BeforeValidator, Field, StrictBool, StrictInt, ValidationError, model_validator
 
 from tidaltolabs.agent_protocol._schema import load_protocol_schema
 from tidaltolabs.agent_protocol.errors import ProtocolValidationError
@@ -166,6 +166,15 @@ class HitlResolution(ProtocolModel):
     action: HitlAction | None = None
     custom_input: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_action_approved_consistency(self) -> HitlResolution:
+        """校验 action 与 approved 语义一致性，阻止相互矛盾的 HITL 决议载荷。"""
+        if self.action in ("cancel", "revise") and self.approved is True:
+            raise ValueError(f"HITL 载荷矛盾：action='{self.action}' 时 approved 不能为 true。")
+        if self.action == "confirm" and self.approved is False:
+            raise ValueError("HITL 载荷矛盾：action='confirm' 时 approved 不能为 false。")
+        return self
 
 
 _MISSING = object()

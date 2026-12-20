@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [1.1.0-rc.2] - 2026-12-20
+
+### 加固与改进
+- **`HitlResolution` 对称矛盾校验（Python）**：为 `HitlResolution` 新增 `@model_validator(mode="after")`，与 `HitlResolutionBody` 保持完全对称；拦截 `action in ("cancel", "revise")` 且 `approved is True`，以及 `action == "confirm"` 且 `approved is False` 的矛盾载荷，统一抛出中文 `ValueError`（由 Pydantic 封装为 `ValidationError`）。
+- **`EvidenceTablePayload` / `EvidenceMetaPayload` 元数据泛型增强（TypeScript）**：为两类载荷接口增加可选默认泛型 `<TMeta extends Record<string, unknown> = Record<string, unknown>>`，`metadata` 字段类型收窄为 `Readonly<TMeta>`，无泛型消费保持 100% 向后兼容。
+
 ## [1.1.0-rc.1] - 2026-12-19
 
 ### 破坏性变更

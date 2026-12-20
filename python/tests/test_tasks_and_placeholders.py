@@ -106,3 +106,44 @@ def test_hitl_payload_and_merge_task_record() -> None:
     late = merge_task_record(succeeded, {"taskUid": "tsk_9", "status": "running", "progressPct": 40})
     assert late.status == "succeeded"
     assert late.progress_pct == 100
+
+
+def test_hitl_resolution_action_approved_consistency() -> None:
+    """验证 HitlResolution 对 action 与 approved 的对称矛盾校验。"""
+    import pytest
+    from pydantic import ValidationError
+
+    from tidaltolabs.agent_protocol import HitlResolution
+
+    # 矛盾组合必须抛出 ValidationError 并包含明确的中文错误信息
+    with pytest.raises(ValidationError, match="HITL 载荷矛盾：action='cancel' 时 approved 不能为 true。"):
+        HitlResolution(request_id="req_c1", action="cancel", approved=True)
+
+    with pytest.raises(ValidationError, match="HITL 载荷矛盾：action='revise' 时 approved 不能为 true。"):
+        HitlResolution(request_id="req_r1", action="revise", approved=True)
+
+    with pytest.raises(ValidationError, match="HITL 载荷矛盾：action='confirm' 时 approved 不能为 false。"):
+        HitlResolution(request_id="req_ok1", action="confirm", approved=False)
+
+    # 通过 camelCase 线缆字典反序列化也必须拦截
+    with pytest.raises(ValidationError, match="HITL 载荷矛盾：action='revise' 时 approved 不能为 true。"):
+        HitlResolution.model_validate({"requestId": "req_r2", "action": "revise", "approved": True})
+
+    # 合法组合全部通过
+    valid_cases: list[tuple[str | None, bool | None]] = [
+        ("revise", False),
+        ("revise", None),
+        ("cancel", False),
+        ("cancel", None),
+        ("confirm", True),
+        ("confirm", None),
+        (None, True),
+        (None, False),
+        (None, None),
+    ]
+    for action, approved in valid_cases:
+        res = HitlResolution.model_validate(
+            {"requestId": f"req_{action}_{approved}", "action": action, "approved": approved}
+        )
+        assert res.action == action
+        assert res.approved is approved

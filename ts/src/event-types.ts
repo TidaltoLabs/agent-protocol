@@ -143,7 +143,9 @@ export interface CustomArtifactPayload extends SsePayloadBase {
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
-export interface EvidenceTablePayload extends SsePayloadBase {
+export interface EvidenceTablePayload<
+  TMeta extends Record<string, unknown> = Record<string, unknown>
+> extends SsePayloadBase {
   readonly tableId: string;
   readonly title: string;
   readonly columns: readonly string[];
@@ -151,12 +153,14 @@ export interface EvidenceTablePayload extends SsePayloadBase {
   readonly totalRows: number;
   readonly truncated?: boolean;
   readonly maskedColumns?: readonly string[];
-  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly metadata?: Readonly<TMeta>;
 }
 
-export interface EvidenceMetaPayload extends SsePayloadBase {
+export interface EvidenceMetaPayload<
+  TMeta extends Record<string, unknown> = Record<string, unknown>
+> extends SsePayloadBase {
   readonly citations?: readonly Readonly<Record<string, unknown>>[];
-  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly metadata?: Readonly<TMeta>;
 }
 
 export interface HitlRequestEventPayload extends SsePayloadBase {

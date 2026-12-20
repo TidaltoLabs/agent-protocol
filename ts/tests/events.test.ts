@@ -18,6 +18,7 @@ import {
   validateTransition,
   type CustomArtifactPayload,
   type DonePayload,
+  type EvidenceMetaPayload,
   type EvidenceTablePayload,
   type HitlRequestEventPayload,
   type PhaseChangedPayload,
@@ -484,5 +485,42 @@ describe("SSE v1 帧解析与序列化", () => {
         progressPct: Number.NaN
       } as unknown as Parameters<typeof formatSseFrame>[1])
     ).toThrow(ProtocolValidationError);
+  });
+
+  it("EvidenceTablePayload 与 EvidenceMetaPayload 支持可选默认泛型 metadata", () => {
+    interface CustomTableMeta extends Record<string, unknown> {
+      readonly scopeCode: string;
+      readonly exportTicket?: string;
+    }
+    type CustomCitationMeta = {
+      readonly sourceSystem: string;
+      readonly latencyMs: number;
+    };
+
+    const typedTable: EvidenceTablePayload<CustomTableMeta> = {
+      seq: 1,
+      tableId: "tbl_generic",
+      title: "泛型表",
+      columns: ["col1"],
+      rows: [["v1"]],
+      totalRows: 1,
+      metadata: { scopeCode: "org_a", exportTicket: "tk_1" }
+    };
+    const typedMeta: EvidenceMetaPayload<CustomCitationMeta> = {
+      seq: 2,
+      citations: [{ id: "c1" }],
+      metadata: { sourceSystem: "warehouse", latencyMs: 42 }
+    };
+
+    // 向后兼容：无泛型消费与默认 Record<string, unknown> 完全互通
+    const untypedTable: EvidenceTablePayload = typedTable;
+    const untypedMeta: EvidenceMetaPayload = typedMeta;
+
+    expect(typedTable.metadata?.scopeCode).toBe("org_a");
+    expect(typedTable.metadata?.exportTicket).toBe("tk_1");
+    expect(typedMeta.metadata?.sourceSystem).toBe("warehouse");
+    expect(typedMeta.metadata?.latencyMs).toBe(42);
+    expect(formatSseFrame("evidence_table", untypedTable)).toContain('"scopeCode":"org_a"');
+    expect(formatSseFrame("evidence_meta", untypedMeta)).toContain('"sourceSystem":"warehouse"');
   });
 });
