@@ -51,7 +51,7 @@ jobs:
           uv build
           uv run --with twine twine check dist/*
           WHEEL_PATH=$(ls dist/*.whl | head -n 1)
-          uv run --isolated --no-project --refresh --with "$WHEEL_PATH" python -c "import tidaltolabs.agent_protocol as pkg; print(pkg.__version__)"
+          uv run --isolated --no-project --refresh --default-index https://pypi.org/simple --with "$WHEEL_PATH" python -c "import tidaltolabs.agent_protocol as pkg; print(pkg.__version__)"
       - name: Verify and pack TypeScript package
         working-directory: ts
         run: |
