@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import pathlib
 import re
 import sys
-
 import tomllib
 
 _TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)(?:-(alpha|beta|rc)\.(\d+))?$")
@@ -49,6 +49,25 @@ def main() -> int:
         )
         return 1
 
+    init_path = pathlib.Path("python/src/tidaltolabs/agent_protocol/__init__.py")
+    init_tree = ast.parse(init_path.read_text(encoding="utf-8"), filename=str(init_path))
+    init_ver: str | None = None
+    for node in init_tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "__version__" for t in node.targets)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            init_ver = node.value.value.strip()
+    if init_ver != expected_pep440:
+        print(
+            f"Python __version__ mismatch: tag={tag!r} expects {expected_pep440!r}, "
+            f"{init_path} has {init_ver!r}",
+            file=sys.stderr,
+        )
+        return 1
+
     ts_data = json.loads(pathlib.Path("ts/package.json").read_text(encoding="utf-8"))
     ts_ver = str(ts_data["version"]).strip()
     if ts_ver != expected_semver:
@@ -62,7 +81,7 @@ def main() -> int:
 
     changelog = changelog_path.read_text(encoding="utf-8")
     pattern = re.compile(
-        rf"^##\s+\[?(?:{re.escape(expected_semver)}|{re.escape(expected_pep440)})\]?.*?\n(.*?)(?=^##\s+|\Z)",
+        rf"^##\s+(?:\[(?:{re.escape(expected_semver)}|{re.escape(expected_pep440)})\](?=\s|$|[(:])|(?:{re.escape(expected_semver)}|{re.escape(expected_pep440)})(?=\s|$))[^\n]*\n(.*?)(?=^##\s+|\Z)",
         re.MULTILINE | re.DOTALL,
     )
     match = pattern.search(changelog)

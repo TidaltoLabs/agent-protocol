@@ -94,9 +94,11 @@ class TurnUsage(ProtocolModel):
     @field_validator("cache_hit_pct", mode="before")
     @classmethod
     def _reject_bool_cache_hit_pct(cls, value: Any) -> Any:
-        """拒收布尔值传入 `cache_hit_pct`，防止 `True`/`False` 被静默转换为 `1.0`/`0.0`。"""
-        if isinstance(value, bool):
-            raise ValueError("cache_hit_pct 不允许为布尔值")
+        """拒收布尔值与非数值（含数字字符串）传入 `cache_hit_pct`，与 `$defs.DoneUsage` 保持严格同源。"""
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("cache_hit_pct 必须为非负有限数值或 null，不允许布尔值或字符串")
         return value
 
 

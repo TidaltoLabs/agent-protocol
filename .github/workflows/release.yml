@@ -140,15 +140,44 @@ jobs:
       - name: Publish tarball to npm (OIDC Trusted Publishing)
         run: |
           npm --version
+          publish_pkg() {
+            local pkg_name="$1"
+            local tgz_path="$2"
+            local pkg_ver
+            pkg_ver=$(tar -xOf "$tgz_path" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')
+            if npm view "${pkg_name}@${pkg_ver}" version >/dev/null 2>&1; then
+              echo "Skip ${pkg_name}@${pkg_ver} (already published on npm)"
+              return 0
+            fi
+            local -a tag_args=()
+            if [[ "$pkg_ver" == *-* ]]; then
+              local pre_part="${pkg_ver#*-}"
+              local pre_channel="${pre_part%%.*}"
+              if [[ "$pre_channel" =~ ^[a-z]+$ ]]; then
+                tag_args=(--tag "$pre_channel")
+              else
+                tag_args=(--tag next)
+              fi
+            fi
+            local log_file
+            log_file=$(mktemp)
+            if npm publish "$tgz_path" "${tag_args[@]}" --access public --provenance >"$log_file" 2>&1; then
+              cat "$log_file"
+              rm -f "$log_file"
+              return 0
+            fi
+            cat "$log_file"
+            if grep -q "TLOG_CREATE_ENTRY_ERROR" "$log_file"; then
+              rm -f "$log_file"
+              echo "Rekor transparency log 5xx detected; falling back to OIDC publish without provenance..."
+              NPM_CONFIG_PROVENANCE=false npm publish "$tgz_path" "${tag_args[@]}" --access public --no-provenance
+              return 0
+            fi
+            rm -f "$log_file"
+            return 1
+          }
           TGZ=$(ls npm-dist/*.tgz | head -n 1)
-          PKG_VER=$(tar -xOf "$PWD/$TGZ" package/package.json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));process.stdout.write(d.version)")
-          if [[ "$PKG_VER" == *-* ]]; then
-            PRE_TAG="${PKG_VER#*-}"
-            NPM_TAG="${PRE_TAG%%.*}"
-            npm publish "$PWD/$TGZ" --tag "$NPM_TAG" --access public --provenance
-          else
-            npm publish "$PWD/$TGZ" --access public --provenance
-          fi
+          publish_pkg "@tidaltolabs/agent-protocol" "$PWD/$TGZ"
 
   github-release:
     name: Create GitHub Release

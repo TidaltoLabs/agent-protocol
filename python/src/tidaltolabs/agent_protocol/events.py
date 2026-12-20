@@ -114,6 +114,10 @@ def _coerce_and_validate_payload(
                 f"事件 {event_name!r} 需要 {model_cls.__name__} 负载，实际收到 {type(payload).__name__}",
             )
         raw_dict = payload.model_dump(mode="python", by_alias=True, exclude_none=True)
+        if not isinstance(payload, model_cls):
+            # 外部自定义 BaseModel 仍须接受线缆级键名校验，杜绝 snake_case 扩展键绕过
+            _reject_wire_snake_case(raw_dict, model_cls, event_name)
+            _validate_wire_nested_camel(event_name, raw_dict)
     elif isinstance(payload, Mapping):
         raw_dict = dict(payload)
         _reject_wire_snake_case(raw_dict, model_cls, event_name)

@@ -139,6 +139,33 @@ def test_p1_cross_event_basemodel_payload_rejected() -> None:
     assert "world" in format_sse_frame("content_delta", ext)
     assert parse_sse_frame(format_sse_frame("content_delta", {"seq": 6, "delta": "map"})).seq == 6
 
+    # 外部自定义 BaseModel 若携带 snake_case 顶层或嵌套键，同样必须被线缆校验拦截
+    class ExternalRunStartedSnake(BaseModel):
+        seq: int
+        run_id: str
+        conversationUid: str
+        mode: str
+
+    with pytest.raises(ProtocolValidationError) as exc_snake_top:
+        build_sse_frame(
+            7,
+            "run_started",
+            ExternalRunStartedSnake(seq=7, run_id="r1", conversationUid="c1", mode="default"),
+        )
+    assert exc_snake_top.value.error_code == "INVALID_JSON_PAYLOAD"
+
+    class ExternalDoneNestedSnake(BaseModel):
+        seq: int
+        finishReason: str
+        usage: dict[str, int]
+
+    with pytest.raises(ProtocolValidationError) as exc_snake_nested:
+        format_sse_frame(
+            "done",
+            ExternalDoneNestedSnake(seq=8, finishReason="stop", usage={"prompt_tokens": 10}),
+        )
+    assert exc_snake_nested.value.error_code == "INVALID_JSON_PAYLOAD"
+
 
 def test_p1_error_in_non_failed_terminal_does_not_seal_hitl_done() -> None:
     """R05 P1-2：非 failed 终态收到 error 帧不得标错运行步骤，也不得封死后续合法 done(hitl_paused)。"""
@@ -197,9 +224,73 @@ def test_p1_turn_usage_aligned_with_done_usage_schema() -> None:
         {"reasoning_tokens": True},
         {"cache_hit_pct": True},
         {"cache_hit_pct": False},
+        {"cache_hit_pct": "50.5"},
         {"prompt_tokens": "10"},
         {"cache_hit_pct": float("nan")},
         {"cache_hit_pct": float("inf")},
     ):
         with pytest.raises(ValidationError):
             TurnUsage(**bad_kwargs)
+
+
+def test_release_check_boundary_and_init_version(tmp_path: object) -> None:
+    """v1.2.0-rc.3：release_check.py 必须按精确版本边界匹配 CHANGELOG 并校验 __version__。"""
+    import pathlib
+    import subprocess
+    import sys
+
+    assert isinstance(tmp_path, pathlib.Path)
+    script = pathlib.Path(__file__).resolve().parents[2] / ".github" / "scripts" / "release_check.py"
+
+    (tmp_path / "python" / "src" / "tidaltolabs" / "agent_protocol").mkdir(parents=True)
+    (tmp_path / "ts").mkdir(parents=True)
+    (tmp_path / "python" / "pyproject.toml").write_text('[project]\nversion = "1.2.0"\n', encoding="utf-8")
+    (tmp_path / "python" / "src" / "tidaltolabs" / "agent_protocol" / "__init__.py").write_text(
+        '__version__ = "1.2.0"\n', encoding="utf-8"
+    )
+    (tmp_path / "ts" / "package.json").write_text('{"version": "1.2.0"}\n', encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text(
+        "# CHANGELOG\n\n## [1.2.0-rc.2] - 2026-12-21\n\n- rc2 内容\n",
+        encoding="utf-8",
+    )
+
+    out_notes = tmp_path / "notes.md"
+    res_boundary = subprocess.run(
+        [sys.executable, str(script), "v1.2.0", str(out_notes)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_boundary.returncode != 0
+
+    # 补齐精确 1.2.0 节但故意让 __version__ 失配，必须拦截
+    (tmp_path / "CHANGELOG.md").write_text(
+        "# CHANGELOG\n\n## [1.2.0] - 2026-12-22\n\n- 正式版\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "python" / "src" / "tidaltolabs" / "agent_protocol" / "__init__.py").write_text(
+        '__version__ = "1.2.0rc2"\n', encoding="utf-8"
+    )
+    res_ver_mismatch = subprocess.run(
+        [sys.executable, str(script), "v1.2.0", str(out_notes)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_ver_mismatch.returncode != 0
+    assert "__version__" in res_ver_mismatch.stderr
+
+    # 对齐后应通过
+    (tmp_path / "python" / "src" / "tidaltolabs" / "agent_protocol" / "__init__.py").write_text(
+        '__version__ = "1.2.0"\n', encoding="utf-8"
+    )
+    res_ok = subprocess.run(
+        [sys.executable, str(script), "v1.2.0", str(out_notes)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_ok.returncode == 0, res_ok.stderr

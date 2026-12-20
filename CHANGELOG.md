@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## [1.2.0-rc.3] - 2026-12-21
+
+### 问题修复与发布加固
+- **收紧 `TurnUsage.cache_hit_pct` 类型校验（Python）**：`tasks.py` 前置校验器除拒收 `bool` 外，同步拒收非 `int | float` 类型（含数字字符串如 `"50.5"`），与 `$defs.DoneUsage` 严格对齐。
+- **外部 `BaseModel` 线缆键名校验（Python）**：`events.py` `_coerce_and_validate_payload` 对非目标 `model_cls` 的外部 `BaseModel` 在 `model_dump(by_alias=True)` 后补充执行 `_reject_wire_snake_case` 与 `_validate_wire_nested_camel`，防止 `snake_case` 扩展键或嵌套键绕过校验。
+- **发布脚本与 npm 工作流加固**：`.github/scripts/release_check.py` 收紧 CHANGELOG 节标题正则为精确版本边界（杜绝 `1.2.0` 误匹配 `## [1.2.0-rc.2]`），并新增 `python/src/tidaltolabs/agent_protocol/__init__.py` 中 `__version__` 与 Tag 映射 PEP 440 版本的一致性校验；`.github/workflows/release.yml` 对齐 `agent-web-core`，补充 `npm view` 幂等跳过与 Rekor 5xx `TLOG_CREATE_ENTRY_ERROR` `--no-provenance` 回退。
+- 依 `TidaltoLabs/agent-kit` 全生态锁步发版纪律，双端（PyPI `1.2.0rc3` / npm `1.2.0-rc.3`）升版对齐 `v1.2.0-rc.3`。
+
 ## [1.2.0-rc.2] - 2026-12-21
 
 ### 版本同步
