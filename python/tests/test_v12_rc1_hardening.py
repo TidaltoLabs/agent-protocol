@@ -202,4 +202,4 @@ def test_p1_turn_usage_aligned_with_done_usage_schema() -> None:
         {"cache_hit_pct": float("inf")},
     ):
         with pytest.raises(ValidationError):
-            TurnUsage(**bad_kwargs)  # type: ignore[arg-type]
+            TurnUsage(**bad_kwargs)

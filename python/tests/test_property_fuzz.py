@@ -25,6 +25,7 @@ from tidaltolabs.agent_protocol import (
     ToolCallBlock,
     ToolResultBlock,
     TurnFrameAccumulator,
+    TurnPhase,
     build_sse_frame,
     format_sse_frame,
     merge_task_record,
@@ -281,10 +282,10 @@ _CONTENT_BLOCK_STRATEGY = st.one_of(
 
 
 @st.composite
-def _legal_phase_walk(draw: st.DrawFn) -> list[tuple[str, str, int]]:
+def _legal_phase_walk(draw: st.DrawFn) -> list[tuple[TurnPhase, TurnPhase, int]]:
     """从 ingress 出发随机生成一条严格合法的阶段跃迁路径。"""
-    current = "ingress"
-    path: list[tuple[str, str, int]] = []
+    current: TurnPhase = "ingress"
+    path: list[tuple[TurnPhase, TurnPhase, int]] = []
     max_hops = draw(st.integers(min_value=1, max_value=8))
     for step in range(max_hops):
         choices = sorted(ALLOWED_TRANSITIONS[current])
