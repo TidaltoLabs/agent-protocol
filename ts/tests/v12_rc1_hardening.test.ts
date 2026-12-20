@@ -55,7 +55,7 @@ describe("v1.2.0-rc.1 TypeScript ToolResultKind 与随包 Golden Fixtures 校验
       files: string[];
       exports: Record<string, unknown>;
     };
-    expect(pkg.version).toBe("1.2.0-rc.1");
+    expect(pkg.version).toBe("1.2.0-rc.2");
     expect(pkg.sideEffects).toBe(false);
     expect(pkg.files).toContain("fixtures");
     expect(pkg.exports["./fixtures/sse-events.json"]).toBe("./fixtures/sse-events.json");
