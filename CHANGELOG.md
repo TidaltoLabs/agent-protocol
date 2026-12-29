@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## [1.3.0-rc.2] - 2026-12-29
+
+### 新增与改进
+- **`AsyncTaskRecord` 新增可选 Checkpoint 溯源三字段（双端同步）**：在 Python 与 TypeScript `AsyncTaskRecord` 中新增可选可空 `runtimeKey`、`checkpointId`、`checkpointSha`（Python 字段名为 `runtime_key` / `checkpoint_id` / `checkpoint_sha`，camelCase alias 为 `runtimeKey` / `checkpointId` / `checkpointSha`），缺省省略保持黄金夹具字节级零 diff。
+- **合并语义对齐 Pin-on-Ingress**：`merge_task_record` / `mergeTaskRecord` 接入上述三字段的防覆写、补空及终态冻结语义（TS 端仅在非空时写入键以保障存量对象零 diff），并补齐双端回归测试。
+- 依 `TidaltoLabs/agent-kit` 全仓严格锁步纪律，双端（PyPI `1.3.0rc2` / npm `1.3.0-rc.2`）预发布对齐 `v1.3.0-rc.2`。
+
 ## [1.3.0-rc.1] - 2026-12-29
 
 ### 新增
