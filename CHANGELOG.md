@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## [1.3.0] - 2026-12-29
+
+### 正式版切正说明（GA）
+- 依 `TidaltoLabs/agent-kit` 全 9 仓锁步发版纪律，由 `v1.3.0-rc.2` **零业务逻辑差异**锁步切正发布正式版 **`1.3.0`**（PyPI `1.3.0` / npm `latest=1.3.0`）。
+- 汇总 `v1.3.0-rc.1 ~ rc.2` 核心演进：
+  - **可选 Checkpoint 溯源三字段（双端同步）**：在 `schema/protocol-v1.schema.json` 及 Python/TS 双端模型（`DecisionTelemetry`、`TurnSnapshot`、`TurnAuditRecord`、`RunStartedPayload`、`DonePayload`）中新增可选可空 `runtimeKey`、`checkpointId`、`checkpointSha`，并贯穿 `TurnFrameAccumulator` 补空；缺省省略保持与黄金夹具字节级零 diff。
+  - **`AsyncTaskRecord` 双端可选溯源与 Pin-on-Ingress 合并语义**：新增可选可空 `runtimeKey`、`checkpointId`、`checkpointSha`（Python 字段名 `runtime_key` / `checkpoint_id` / `checkpoint_sha`），`merge_task_record` / `mergeTaskRecord` 接入防覆写、补空及终态冻结语义（TS 端仅在非空时写入键以保障存量对象零 diff）。
+
 ## [1.3.0-rc.2] - 2026-12-29
 
 ### 新增与改进
