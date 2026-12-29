@@ -263,7 +263,10 @@
           "runId": { "type": "string", "minLength": 1 },
           "conversationUid": { "type": "string", "minLength": 1 },
           "mode": { "type": "string", "minLength": 1 },
-          "resumedFromSeq": { "type": ["integer", "null"], "minimum": 0, "default": null }
+          "resumedFromSeq": { "type": ["integer", "null"], "minimum": 0, "default": null },
+          "runtimeKey": { "type": ["string", "null"], "default": null },
+          "checkpointId": { "type": ["string", "null"], "default": null },
+          "checkpointSha": { "type": ["string", "null"], "default": null }
         }
       },
       "thinking_delta": {
@@ -563,7 +566,10 @@
           "telemetry": { "type": ["object", "null"], "default": null },
           "totalMs": { "type": ["integer", "null"], "minimum": 0, "default": null },
           "totalSteps": { "type": ["integer", "null"], "minimum": 0, "default": null },
-          "auditId": { "type": ["integer", "null"], "minimum": 0, "default": null }
+          "auditId": { "type": ["integer", "null"], "minimum": 0, "default": null },
+          "runtimeKey": { "type": ["string", "null"], "default": null },
+          "checkpointId": { "type": ["string", "null"], "default": null },
+          "checkpointSha": { "type": ["string", "null"], "default": null }
         }
       },
       "error": {

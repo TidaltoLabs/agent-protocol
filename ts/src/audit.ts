@@ -38,6 +38,10 @@ export interface TurnAuditRecord {
   readonly phase?: TurnPhase | null;
   readonly transitionCount?: number;
   readonly telemetry: Readonly<Record<string, unknown>>;
+  /** v1.3 可选 Checkpoint 溯源字段 */
+  readonly runtimeKey?: string | null;
+  readonly checkpointId?: string | null;
+  readonly checkpointSha?: string | null;
   readonly createdAt?: string | null;
 }
 

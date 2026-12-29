@@ -111,6 +111,10 @@ export interface TurnSnapshot {
   readonly error?: Readonly<Record<string, unknown>> | null;
   readonly phase?: TurnPhase | null;
   readonly transitions?: readonly TransitionRecord[];
+  /** v1.3 可选 Checkpoint 溯源字段（Pin-on-Ingress 透传） */
+  readonly runtimeKey?: string | null;
+  readonly checkpointId?: string | null;
+  readonly checkpointSha?: string | null;
 }
 
 function canonicalizeJsonValue(val: unknown, path = "$", seen: WeakSet<object> = new WeakSet()): unknown {

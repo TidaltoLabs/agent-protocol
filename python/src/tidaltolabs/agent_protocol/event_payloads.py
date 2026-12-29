@@ -69,6 +69,10 @@ class RunStartedPayload(SsePayloadBase):
     conversation_uid: str = Field(min_length=1)
     mode: str = Field(min_length=1)
     resumed_from_seq: StrictInt | None = Field(default=None, ge=0)
+    # v1.3 可选 Checkpoint 溯源字段（缺省 None 时 exclude_none=True 零 diff）
+    runtime_key: str | None = None
+    checkpoint_id: str | None = None
+    checkpoint_sha: str | None = None
 
 
 class ThinkingDeltaPayload(SsePayloadBase):
@@ -275,6 +279,10 @@ class DonePayload(SsePayloadBase):
     total_steps: StrictInt | None = Field(default=None, ge=0)
     # 事件级透传审计主键元信息，TurnSnapshot 不单独持久化
     audit_id: StrictInt | None = Field(default=None, ge=0)
+    # v1.3 可选 Checkpoint 溯源字段（缺省 None 时 exclude_none=True 零 diff）
+    runtime_key: str | None = None
+    checkpoint_id: str | None = None
+    checkpoint_sha: str | None = None
 
     @field_validator("usage", mode="before")
     @classmethod

@@ -49,6 +49,10 @@ class TurnAuditRecord(PersistedProtocolModel):
     phase: TurnPhase | None = None
     transition_count: int = Field(default=0, ge=0)
     telemetry: dict[str, Any] = Field(default_factory=dict)
+    # v1.3 可选 Checkpoint 溯源字段（缺省 None 时 exclude_none=True 零 diff）
+    runtime_key: str | None = None
+    checkpoint_id: str | None = None
+    checkpoint_sha: str | None = None
     created_at: IsoDateTime | None = None
 
     @field_validator("guard_source", mode="before")

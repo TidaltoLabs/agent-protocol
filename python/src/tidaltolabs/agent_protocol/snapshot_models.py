@@ -133,6 +133,10 @@ class TurnSnapshot(PersistedProtocolModel):
     error: dict[str, Any] | None = None
     phase: TurnPhase | None = None
     transitions: list[TransitionRecord] = Field(default_factory=list)
+    # v1.3 可选 Checkpoint 溯源字段（Pin-on-Ingress 透传，缺省 None 时 exclude_none=True 零 diff）
+    runtime_key: str | None = None
+    checkpoint_id: str | None = None
+    checkpoint_sha: str | None = None
 
 
 def _citation_signature(citation: dict[str, Any]) -> str:

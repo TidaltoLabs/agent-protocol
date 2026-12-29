@@ -95,6 +95,9 @@ class TurnFrameAccumulator:
         mode: str = "default",
         enforce_monotonic_seq: bool = True,
         strict_transitions: bool = False,
+        runtime_key: str | None = None,
+        checkpoint_id: str | None = None,
+        checkpoint_sha: str | None = None,
     ) -> None:
         self._enforce_monotonic_seq = enforce_monotonic_seq
         self._strict_transitions = strict_transitions
@@ -103,6 +106,9 @@ class TurnFrameAccumulator:
         self._run_id = run_id
         self._conversation_uid = conversation_uid
         self._mode = mode
+        self._runtime_key = runtime_key
+        self._checkpoint_id = checkpoint_id
+        self._checkpoint_sha = checkpoint_sha
         self._status: TurnSnapshotStatus = "idle"
         self._finish_reason: str | None = None
         self._reason_detail: str | None = None
@@ -141,6 +147,34 @@ class TurnFrameAccumulator:
     @property
     def thinking_text(self) -> str:
         return "".join(self._thinking_chunks)
+
+    def _fill_provenance_from_values(
+        self,
+        *,
+        runtime_key: str | None = None,
+        checkpoint_id: str | None = None,
+        checkpoint_sha: str | None = None,
+    ) -> None:
+        """按 Pin-on-Ingress 语义仅补空记录溯源字段，防止在途热切或迟到帧覆写。"""
+        if self._runtime_key is None and runtime_key is not None:
+            self._runtime_key = runtime_key
+        if self._checkpoint_id is None and checkpoint_id is not None:
+            self._checkpoint_id = checkpoint_id
+        if self._checkpoint_sha is None and checkpoint_sha is not None:
+            self._checkpoint_sha = checkpoint_sha
+
+    def _fill_provenance_from_telemetry(self, telemetry: Mapping[str, Any] | None) -> None:
+        """从 done.telemetry 映射中按 camelCase 补空提取合法的字符串溯源字段。"""
+        if not isinstance(telemetry, Mapping):
+            return
+        rk = telemetry.get("runtimeKey")
+        cid = telemetry.get("checkpointId")
+        csha = telemetry.get("checkpointSha")
+        self._fill_provenance_from_values(
+            runtime_key=rk if isinstance(rk, str) else None,
+            checkpoint_id=cid if isinstance(cid, str) else None,
+            checkpoint_sha=csha if isinstance(csha, str) else None,
+        )
 
     def _ensure_step(self, step_id: str, **defaults: Any) -> SnapshotStepRecord:
         existing = self._steps.get(step_id)
@@ -215,6 +249,11 @@ class TurnFrameAccumulator:
             self._status = "streaming"
             self._error = None
             self._pending_hitl = None
+            self._fill_provenance_from_values(
+                runtime_key=p.runtime_key,
+                checkpoint_id=p.checkpoint_id,
+                checkpoint_sha=p.checkpoint_sha,
+            )
             if self._phase is None:
                 self._phase = "ingress"
                 self._transitions = []
@@ -452,6 +491,13 @@ class TurnFrameAccumulator:
         self._steps[p.parent_step_id] = step.model_copy(update={"subagent_steps": subs})
 
     def _apply_done(self, p: DonePayload) -> None:
+        # 优先采用事件顶层溯源字段，其次从 telemetry 字典按 camelCase 补空（严守 Pin-on-Ingress 不覆写）
+        self._fill_provenance_from_values(
+            runtime_key=p.runtime_key,
+            checkpoint_id=p.checkpoint_id,
+            checkpoint_sha=p.checkpoint_sha,
+        )
+        self._fill_provenance_from_telemetry(p.telemetry)
         if self._phase in TERMINAL_TURN_PHASES:
             # 坚守终态单调保护：已进入 done/cancelled/failed/parked_hitl 后不覆写既有元信息，仅按需补空
             if self._finish_reason is None:
@@ -562,4 +608,7 @@ class TurnFrameAccumulator:
             error=dict(self._error) if self._error is not None else None,
             phase=self._phase,
             transitions=list(self._transitions),
+            runtime_key=self._runtime_key,
+            checkpoint_id=self._checkpoint_id,
+            checkpoint_sha=self._checkpoint_sha,
         )

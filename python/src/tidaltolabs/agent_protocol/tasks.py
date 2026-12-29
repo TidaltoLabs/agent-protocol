@@ -418,3 +418,7 @@ class DecisionTelemetry(ProtocolModel):
     routed_packs: list[str] = Field(default_factory=list)
     compacted_layers: list[str] = Field(default_factory=list)
     breaker_tripped_scopes: list[str] = Field(default_factory=list)
+    # v1.3 可选 Checkpoint 溯源字段（缺省 None 时 exclude_none=True 零 diff）
+    runtime_key: str | None = None
+    checkpoint_id: str | None = None
+    checkpoint_sha: str | None = None

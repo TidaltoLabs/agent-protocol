@@ -39,6 +39,10 @@ export interface RunStartedPayload extends SsePayloadBase {
   readonly conversationUid: string;
   readonly mode: string;
   readonly resumedFromSeq?: number | null;
+  /** v1.3 可选 Checkpoint 溯源字段（缺省时与 v1.2.0 线缆格式完全一致） */
+  readonly runtimeKey?: string | null;
+  readonly checkpointId?: string | null;
+  readonly checkpointSha?: string | null;
 }
 
 export interface ThinkingDeltaPayload extends SsePayloadBase {
@@ -216,6 +220,10 @@ export interface DonePayload extends SsePayloadBase {
   readonly totalSteps?: number | null;
   /** 事件级透传审计主键元信息，TurnSnapshot 不单独持久化 */
   readonly auditId?: number | null;
+  /** v1.3 可选 Checkpoint 溯源字段（缺省时与 v1.2.0 线缆格式完全一致） */
+  readonly runtimeKey?: string | null;
+  readonly checkpointId?: string | null;
+  readonly checkpointSha?: string | null;
 }
 
 export interface ErrorPayload extends SsePayloadBase {

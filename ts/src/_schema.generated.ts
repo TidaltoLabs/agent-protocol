@@ -433,6 +433,27 @@ export const PROTOCOL_SCHEMA = {
             ],
             "minimum": 0,
             "default": null
+          },
+          "runtimeKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "checkpointId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "checkpointSha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1354,6 +1375,27 @@ export const PROTOCOL_SCHEMA = {
               "null"
             ],
             "minimum": 0,
+            "default": null
+          },
+          "runtimeKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "checkpointId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "checkpointSha": {
+            "type": [
+              "string",
+              "null"
+            ],
             "default": null
           }
         }

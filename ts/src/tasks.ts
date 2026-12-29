@@ -346,4 +346,8 @@ export interface DecisionTelemetry {
   readonly routedPacks: readonly string[];
   readonly compactedLayers: readonly string[];
   readonly breakerTrippedScopes: readonly string[];
+  /** v1.3 可选 Checkpoint 溯源字段 */
+  readonly runtimeKey?: string | null;
+  readonly checkpointId?: string | null;
+  readonly checkpointSha?: string | null;
 }
