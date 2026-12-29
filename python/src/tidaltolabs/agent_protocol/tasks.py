@@ -131,6 +131,10 @@ class AsyncTaskRecord(PersistedProtocolModel):
     error_message: str | None = None
     created_at: IsoDateTime | None = None
     updated_at: IsoDateTime | None = None
+    # v1.3 可选 Checkpoint 溯源字段（缺省 None 时 exclude_none=True 零 diff）
+    runtime_key: str | None = None
+    checkpoint_id: str | None = None
+    checkpoint_sha: str | None = None
 
 
 class HitlOption(PersistedProtocolModel):
@@ -330,6 +334,9 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
     raw_err = _pick_patch_key(raw, "errorMessage", "error_message")
     raw_created_at = _pick_patch_key(raw, "createdAt", "created_at")
     raw_updated_at = _pick_patch_key(raw, "updatedAt", "updated_at")
+    raw_runtime_key = _pick_patch_key(raw, "runtimeKey", "runtime_key")
+    raw_checkpoint_id = _pick_patch_key(raw, "checkpointId", "checkpoint_id")
+    raw_checkpoint_sha = _pick_patch_key(raw, "checkpointSha", "checkpoint_sha")
 
     if late_active_ignored:
         assert prev is not None
@@ -348,6 +355,9 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
             "error_message": prev.error_message,
             "created_at": prev.created_at,
             "updated_at": prev.updated_at,
+            "runtime_key": prev.runtime_key,
+            "checkpoint_id": prev.checkpoint_id,
+            "checkpoint_sha": prev.checkpoint_sha,
         }
     elif same_terminal_replay:
         assert prev is not None
@@ -370,6 +380,9 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
             "error_message": _fill_if_empty_str(raw_err, prev.error_message, None),
             "created_at": _fill_if_empty_str(raw_created_at, prev.created_at, None),
             "updated_at": _fill_if_empty_str(raw_updated_at, prev.updated_at, None),
+            "runtime_key": _fill_if_empty_str(raw_runtime_key, prev.runtime_key, None),
+            "checkpoint_id": _fill_if_empty_str(raw_checkpoint_id, prev.checkpoint_id, None),
+            "checkpoint_sha": _fill_if_empty_str(raw_checkpoint_sha, prev.checkpoint_sha, None),
         }
     else:
         merged = {
@@ -395,6 +408,10 @@ def merge_task_record(prev: AsyncTaskRecord | None, patch: Mapping[str, Any] | B
             ),
             "created_at": _pick_non_empty_str(raw_created_at, prev.created_at if prev else None, None),
             "updated_at": _pick_non_empty_str(raw_updated_at, prev.updated_at if prev else None, None),
+            # 溯源三字段遵循 Pin-on-Ingress 防覆写语义：已有非空值则冻结，仅补填空缺
+            "runtime_key": _fill_if_empty_str(raw_runtime_key, prev.runtime_key if prev else None, None),
+            "checkpoint_id": _fill_if_empty_str(raw_checkpoint_id, prev.checkpoint_id if prev else None, None),
+            "checkpoint_sha": _fill_if_empty_str(raw_checkpoint_sha, prev.checkpoint_sha if prev else None, None),
         }
 
     try:

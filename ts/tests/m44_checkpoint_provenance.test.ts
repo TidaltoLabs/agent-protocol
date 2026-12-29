@@ -5,7 +5,9 @@ import {
   ProtocolValidationError,
   buildSseFrame,
   formatSseFrame,
+  mergeTaskRecord,
   parseSseFrame,
+  type AsyncTaskRecord,
   type DecisionTelemetry,
   type TurnAuditRecord,
   type TurnSnapshot
@@ -143,6 +145,67 @@ describe("v1.3 M44a TypeScript Checkpoint 溯源三字段契约校验", () => {
     expect(tel.checkpointId).toBe(cid);
     expect(snap.checkpointSha).toBe(csha);
     expect(audit.runtimeKey).toBe(rk);
+
+    // 验证 AsyncTaskRecord 类型兼容与 mergeTaskRecord 缺省省略、补空、防覆写与终态冻结
+    const taskRecord: AsyncTaskRecord = {
+      taskUid: "tsk_p1",
+      taskType: "deep_report",
+      title: "溯源报告",
+      status: "queued",
+      progressPct: 0,
+      runtimeKey: rk,
+      checkpointId: cid,
+      checkpointSha: csha
+    };
+    expect(taskRecord.runtimeKey).toBe(rk);
+    expect(taskRecord.checkpointId).toBe(cid);
+    expect(taskRecord.checkpointSha).toBe(csha);
+
+    const legacyTask = mergeTaskRecord(null, {
+      taskUid: "tsk_legacy",
+      taskType: "deep_report",
+      title: "存量报告",
+      status: "queued",
+      runtimeKey: null,
+      checkpointId: null,
+      checkpointSha: null
+    });
+    for (const key of PROVENANCE_KEYS) {
+      expect(Object.hasOwn(legacyTask, key)).toBe(false);
+    }
+
+    const pinnedTask = mergeTaskRecord(legacyTask, {
+      taskUid: "tsk_legacy",
+      status: "running",
+      runtimeKey: rk,
+      checkpointId: cid
+    });
+    expect(pinnedTask.runtimeKey).toBe(rk);
+    expect(pinnedTask.checkpointId).toBe(cid);
+    expect(Object.hasOwn(pinnedTask, "checkpointSha")).toBe(false);
+
+    const completedTask = mergeTaskRecord(pinnedTask, {
+      taskUid: "tsk_legacy",
+      status: "succeeded",
+      runtimeKey: "rt_evil",
+      checkpointId: "ckpt_evil",
+      checkpointSha: csha
+    });
+    expect(completedTask.runtimeKey).toBe(rk);
+    expect(completedTask.checkpointId).toBe(cid);
+    expect(completedTask.checkpointSha).toBe(csha);
+
+    const lateTask = mergeTaskRecord(completedTask, {
+      taskUid: "tsk_legacy",
+      status: "running",
+      runtimeKey: "rt_late",
+      checkpointId: "ckpt_late",
+      checkpointSha: "c".repeat(64)
+    });
+    expect(lateTask.status).toBe("succeeded");
+    expect(lateTask.runtimeKey).toBe(rk);
+    expect(lateTask.checkpointId).toBe(cid);
+    expect(lateTask.checkpointSha).toBe(csha);
 
     // 线缆拦截 snake_case
     for (const badKey of ["runtime_key", "checkpoint_id", "checkpoint_sha"] as const) {

@@ -19,6 +19,7 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from tidaltolabs.agent_protocol import (
+    AsyncTaskRecord,
     DecisionTelemetry,
     DonePayload,
     ProtocolValidationError,
@@ -30,6 +31,7 @@ from tidaltolabs.agent_protocol import (
     format_sse_frame,
     load_golden_fixtures,
     load_sse_golden_cases,
+    merge_task_record,
     parse_sse_frame,
 )
 
@@ -68,6 +70,7 @@ def test_c85_golden_fixtures_zero_diff_when_omitted() -> None:
         RunStartedPayload(seq=1, run_id="r1", conversation_uid="c1", mode="default"),
         DonePayload(seq=2, finish_reason="stop", usage={}),
         DecisionTelemetry(),
+        AsyncTaskRecord(task_uid="t1", task_type="async_job", title="作业", status="queued"),
         TurnSnapshot(run_id="r1", conversation_uid="c1"),
         TurnAuditRecord(run_id="r1", conversation_uid="c1", user_id="u1"),
     )
@@ -150,6 +153,93 @@ def test_provenance_wire_roundtrip_and_validation() -> None:
     assert audit_dumped["checkpointId"] == cid
     assert audit_dumped["checkpointSha"] == csha
     assert TurnAuditRecord.model_validate(audit_dumped) == audit
+
+    # AsyncTaskRecord 缺省/显式 None 省略、camelCase 往返与 merge_task_record 防覆写
+    task_legacy = AsyncTaskRecord(
+        task_uid="tsk_legacy",
+        task_type="deep_report",
+        title="存量报告",
+        status="queued",
+        runtime_key=None,
+        checkpoint_id=None,
+        checkpoint_sha=None,
+    )
+    task_legacy_dumped = task_legacy.model_dump(by_alias=True, exclude_none=True)
+    for key in _PROVENANCE_CAMEL_KEYS:
+        assert key not in task_legacy_dumped
+    assert AsyncTaskRecord.model_validate(task_legacy_dumped) == task_legacy
+
+    task = AsyncTaskRecord(
+        task_uid="tsk_p1",
+        task_type="deep_report",
+        title="溯源报告",
+        status="queued",
+        runtime_key=rk,
+        checkpoint_id=cid,
+        checkpoint_sha=csha,
+    )
+    task_dumped = task.model_dump(by_alias=True, exclude_none=True)
+    assert task_dumped["runtimeKey"] == rk
+    assert task_dumped["checkpointId"] == cid
+    assert task_dumped["checkpointSha"] == csha
+    assert AsyncTaskRecord.model_validate(task_dumped) == task
+
+    # merge_task_record：常规更新保留且防覆写、补空生效、终态异态冻结
+    task_empty = merge_task_record(
+        None,
+        {"taskUid": "tsk_m1", "taskType": "deep_report", "title": "合并任务", "status": "queued"},
+    )
+    task_empty_dumped = task_empty.model_dump(by_alias=True, exclude_none=True)
+    for key in _PROVENANCE_CAMEL_KEYS:
+        assert key not in task_empty_dumped
+
+    task_pinned = merge_task_record(
+        task_empty,
+        {"taskUid": "tsk_m1", "status": "running", "runtimeKey": rk, "checkpointId": cid},
+    )
+    assert (task_pinned.runtime_key, task_pinned.checkpoint_id, task_pinned.checkpoint_sha) == (rk, cid, None)
+
+    task_updated = merge_task_record(
+        task_pinned,
+        {
+            "taskUid": "tsk_m1",
+            "status": "succeeded",
+            "runtimeKey": "rt_evil",
+            "checkpointId": "ckpt_evil",
+            "checkpointSha": csha,
+        },
+    )
+    assert (task_updated.runtime_key, task_updated.checkpoint_id, task_updated.checkpoint_sha) == (rk, cid, csha)
+
+    task_late = merge_task_record(
+        task_updated,
+        {
+            "taskUid": "tsk_m1",
+            "status": "running",
+            "runtimeKey": "rt_late",
+            "checkpointId": "ckpt_late",
+            "checkpointSha": "c" * 64,
+        },
+    )
+    assert task_late.status == "succeeded"
+    assert (task_late.runtime_key, task_late.checkpoint_id, task_late.checkpoint_sha) == (rk, cid, csha)
+
+    # 非法类型拦截
+    for bad_val in (123, True, ["a"], {"k": "v"}):
+        with pytest.raises(ValidationError):
+            AsyncTaskRecord(
+                task_uid="tsk_bad",
+                task_type="deep_report",
+                title="坏类型",
+                status="queued",
+                checkpoint_id=bad_val,  # type: ignore[arg-type]
+            )
+        with pytest.raises(ProtocolValidationError) as exc_task:
+            merge_task_record(
+                None,
+                {"taskUid": "tsk_bad", "status": "queued", "checkpointId": bad_val},
+            )
+        assert exc_task.value.error_code == "INVALID_JSON_PAYLOAD"
 
     # 线缆帧严禁 snake_case
     for snake_key in ("runtime_key", "checkpoint_id", "checkpoint_sha"):

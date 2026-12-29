@@ -96,6 +96,10 @@ export interface AsyncTaskRecord {
   readonly errorMessage?: string | null;
   readonly createdAt?: string | null;
   readonly updatedAt?: string | null;
+  /** v1.3 可选 Checkpoint 溯源字段 */
+  readonly runtimeKey?: string | null;
+  readonly checkpointId?: string | null;
+  readonly checkpointSha?: string | null;
 }
 
 export interface HitlOption {
@@ -292,9 +296,23 @@ export function mergeTaskRecord(
       summaryPayload,
       errorMessage: prev.errorMessage ?? null,
       createdAt: prev.createdAt ?? null,
-      updatedAt: prev.updatedAt ?? null
+      updatedAt: prev.updatedAt ?? null,
+      // 仅在既有非空值存在时写入溯源键，保障旧任务对象严格零 diff
+      ...(prev.runtimeKey != null ? { runtimeKey: prev.runtimeKey } : {}),
+      ...(prev.checkpointId != null ? { checkpointId: prev.checkpointId } : {}),
+      ...(prev.checkpointSha != null ? { checkpointSha: prev.checkpointSha } : {})
     };
   }
+
+  // 溯源三字段遵循 Pin-on-Ingress 防覆写语义：已有非空值则冻结，仅补填空缺
+  const runtimeKey = fillIfEmptyStr(patch.runtimeKey, prev?.runtimeKey);
+  const checkpointId = fillIfEmptyStr(patch.checkpointId, prev?.checkpointId);
+  const checkpointSha = fillIfEmptyStr(patch.checkpointSha, prev?.checkpointSha);
+  const provenanceFields = {
+    ...(runtimeKey !== null ? { runtimeKey } : {}),
+    ...(checkpointId !== null ? { checkpointId } : {}),
+    ...(checkpointSha !== null ? { checkpointSha } : {})
+  };
 
   if (sameTerminalReplay && prev) {
     return {
@@ -311,7 +329,8 @@ export function mergeTaskRecord(
       summaryPayload,
       errorMessage: fillIfEmptyStr(patch.errorMessage, prev.errorMessage),
       createdAt: fillIfEmptyStr(patch.createdAt, prev.createdAt),
-      updatedAt: fillIfEmptyStr(patch.updatedAt, prev.updatedAt)
+      updatedAt: fillIfEmptyStr(patch.updatedAt, prev.updatedAt),
+      ...provenanceFields
     };
   }
 
@@ -329,7 +348,8 @@ export function mergeTaskRecord(
     summaryPayload,
     errorMessage: patch.errorMessage != null ? patch.errorMessage : (prev?.errorMessage ?? null),
     createdAt: pickNonEmptyStr(patch.createdAt, prev?.createdAt),
-    updatedAt: pickNonEmptyStr(patch.updatedAt, prev?.updatedAt)
+    updatedAt: pickNonEmptyStr(patch.updatedAt, prev?.updatedAt),
+    ...provenanceFields
   };
 }
 
