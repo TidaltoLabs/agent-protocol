@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## [1.3.0-rc.1] - 2026-12-29
+
+### 新增
+- **可选 Checkpoint 溯源三字段（双端同步）**：在 `schema/protocol-v1.schema.json` 及 Python/TS 双端模型中新增可选可空 `runtimeKey`、`checkpointId`、`checkpointSha`（`DecisionTelemetry`、`TurnSnapshot`、`TurnAuditRecord`、`RunStartedPayload`、`DonePayload`），并贯穿 `TurnFrameAccumulator` 补空；缺省省略保持与 `v1.2.0` 黄金夹具字节级零 diff。
+- 依 `TidaltoLabs/agent-kit` 全 9 仓 / 13 包严格锁步纪律，双端（PyPI `1.3.0rc1` / npm `1.3.0-rc.1`）预发布对齐 `v1.3.0-rc.1`。
+
 ## [1.2.0] - 2026-12-21
 
 ### 正式版切正说明（GA）
